@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { TemplateEditor } from "@/components/template-editor";
 import { copyTemplatesAction, removeTemplateAction } from "@/app/(dashboard)/templates/actions";
 import { splitVariants } from "@/lib/message-variants";
+import { emailBodyPreviewText } from "@/lib/email-blocks";
 
 /**
  * רשימת התבניות של מקום אחד — אירוע או קורס (0061).
@@ -166,7 +167,7 @@ function ChannelPill({ channel }: { channel: string }) {
 }
 
 function TemplateCard({ template: t, onEdit }: { template: LibraryTemplate; onEdit: () => void }) {
-  const variants = t.channel === "whatsapp" ? splitVariants(t.body) : [t.body];
+  const variants = t.channel === "whatsapp" ? splitVariants(t.body) : [emailBodyPreviewText(t.body)];
   return (
     <div className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
       <div className="flex items-start justify-between gap-2">

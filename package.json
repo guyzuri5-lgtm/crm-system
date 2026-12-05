@@ -11,7 +11,8 @@
     "auth:google": "node scripts/google-auth.mjs",
     "setup:whatsapp": "node scripts/whatsapp-setup.mjs",
     "test:content": "node --no-warnings --test tests/content/*.test.mjs",
-    "test:whatsapp": "node --no-warnings --test tests/whatsapp/*.test.mjs"
+    "test:whatsapp": "node --no-warnings --test tests/whatsapp/*.test.mjs",
+    "test:email": "node --no-warnings --test tests/email/*.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

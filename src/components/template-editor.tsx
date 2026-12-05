@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { saveTemplateAction } from "@/app/(dashboard)/templates/actions";
 import { splitVariants } from "@/lib/message-variants";
+import { EmailBlocksEditor } from "@/components/email-blocks-editor";
 
 /**
  * עורך התבנית האחד — יצירה ועריכה, מכל מקום במערכת (0061).
@@ -148,31 +149,39 @@ export function TemplateEditor({
         </label>
       )}
 
-      <label className="field-label">
-        נוסח
-        <textarea
-          ref={bodyRef}
-          className="input"
-          rows={6}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder={"היי {{first_name}}, ..."}
-        />
-      </label>
+      {channel === "email" ? (
+        // מייל: קטעים של טקסט, תמונה, כפתור וסרטון, עם תצוגה של מה שיגיע לתיבה.
+        // וואטסאפ נשאר תיבת טקסט אחת — תמונות וקישורים מסכנים מספר בחימום.
+        <EmailBlocksEditor initialBody={body} placeholders={placeholders} onChange={setBody} />
+      ) : (
+        <>
+          <label className="field-label">
+            נוסח
+            <textarea
+              ref={bodyRef}
+              className="input"
+              rows={6}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={"היי {{first_name}}, ..."}
+            />
+          </label>
 
-      <div className="flex flex-wrap gap-1.5">
-        {placeholders.map((p) => (
-          <button
-            key={p}
-            type="button"
-            dir="ltr"
-            onClick={() => insert(p)}
-            className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-sunken)] px-2 py-0.5 text-xs text-[var(--muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]"
-          >
-            {`{{${p}}}`}
-          </button>
-        ))}
-      </div>
+          <div className="flex flex-wrap gap-1.5">
+            {placeholders.map((p) => (
+              <button
+                key={p}
+                type="button"
+                dir="ltr"
+                onClick={() => insert(p)}
+                className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-sunken)] px-2 py-0.5 text-xs text-[var(--muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]"
+              >
+                {`{{${p}}}`}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       {channel === "whatsapp" && (
         <p className="text-xs leading-relaxed text-[var(--subtle)]">

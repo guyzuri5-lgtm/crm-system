@@ -1,5 +1,6 @@
 import { stepDueAt, wallClockToUtc } from "@/lib/journey-engine";
 import { renderTemplate } from "@/lib/templates";
+import { emailBodyPreviewText } from "@/lib/email-blocks";
 import {
   JOURNEY_CONDITION_LABELS,
   type Contact,
@@ -192,7 +193,11 @@ export function JourneySimulation({
                 }`}
               >
                 {template
-                  ? renderTemplate(template.body, SAMPLE_CONTACT, booking)
+                  ? renderTemplate(
+                      step.channel === "email" ? emailBodyPreviewText(template.body) : template.body,
+                      SAMPLE_CONTACT,
+                      booking
+                    )
                   : "התבנית נמחקה — הכרטיסייה לא תישלח"}
               </p>
             </li>

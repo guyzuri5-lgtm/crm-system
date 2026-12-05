@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyTeamMember } from "@/lib/dal";
+import { uploadPublicImage } from "@/lib/media";
 import { listTemplateBlockers } from "./blockers";
 import type { ActionResult } from "@/lib/action-result";
 
@@ -174,5 +175,25 @@ export async function copyTemplatesAction(
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "ההעתקה נכשלה. נסה שוב." };
+  }
+}
+
+export type TemplateImageResult = { ok: true; url: string } | { ok: false; error: string };
+
+/**
+ * תמונה לקטע תמונה בנוסח מייל. אותו באקט ציבורי ואותם כללים כמו בניוזלטר
+ * (src/lib/media.ts), בתיקייה נפרדת כדי שאפשר יהיה לדעת מאיפה הגיעה.
+ */
+export async function uploadTemplateImageAction(formData: FormData): Promise<TemplateImageResult> {
+  // מחוץ ל-try: verifyTeamMember מנתב להתחברות דרך זריקה, ואסור לבלוע אותה.
+  await verifyTeamMember();
+
+  const file = formData.get("image");
+  if (!(file instanceof File)) return { ok: false, error: "לא נבחר קובץ" };
+
+  try {
+    return { ok: true, url: await uploadPublicImage(file, "templates") };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "ההעלאה נכשלה. נסה שוב." };
   }
 }
