@@ -215,7 +215,7 @@ export function EventBoard({
 
       {tab === "leads" && (
         <>
-          <div className="inline-flex self-start rounded-xl bg-[var(--surface-sunken)] p-1">
+          <div className="-mt-1 flex items-center gap-4 self-start">
             <SubTab current={sub === "active"} onClick={() => setSub("active")} label="בטיפול" count={active.length} />
             <SubTab current={sub === "next"} onClick={() => setSub("next")} label="ריטריט הבא" count={next.length} />
             <SubTab current={sub === "irrelevant"} onClick={() => setSub("irrelevant")} label="לא רלוונטיים" count={irrelevant.length} />
@@ -311,12 +311,14 @@ function SubTab({ current, onClick, label, count }: { current: boolean; onClick:
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-        current ? "bg-[var(--surface)] text-[var(--foreground)] shadow-sm" : "text-[var(--muted)] hover:text-[var(--foreground)]"
+      className={`inline-flex items-center gap-1 border-b py-0.5 text-xs transition-colors ${
+        current
+          ? "border-[var(--foreground)] font-medium text-[var(--foreground)]"
+          : "border-transparent text-[var(--subtle)] hover:text-[var(--muted)]"
       }`}
     >
       {label}
-      <span className="text-[11px] tabular-nums text-[var(--subtle)]">{count}</span>
+      <span className="text-[10px] tabular-nums text-[var(--subtle)]">{count}</span>
     </button>
   );
 }
