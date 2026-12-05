@@ -64,7 +64,6 @@ export type BoardRegistrant = {
 };
 
 type Tab = "leads" | "regs" | "journey";
-type Sub = "active" | "next" | "irrelevant";
 
 // ── צבעים ───────────────────────────────────────────────────────────────────
 
@@ -113,7 +112,8 @@ export function EventBoard({
   journey: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>("leads");
-  const [sub, setSub] = useState<Sub>("active");
+  /** null = "הכל": כל מי שבטיפול, בלי ריטריט הבא ולא רלוונטי */
+  const [filter, setFilter] = useState<string | null>(null);
   const [leads, setLeads] = useState(initialLeads);
   const [regs, setRegs] = useState(initialRegistrants);
   const [statuses, setStatuses] = useState(initialStatuses);
@@ -204,10 +204,11 @@ export function EventBoard({
   const active = leads.filter((l) => !PARKED_LEAD_STATUSES.includes(l.status));
   const next = leads.filter((l) => l.status === LEAD_NEXT_RETREAT);
   const irrelevant = leads.filter((l) => l.status === LEAD_IRRELEVANT);
+  const chips = statuses.filter((st) => !PARKED_LEAD_STATUSES.includes(st.label));
 
   return (
     <div className="flex flex-col gap-4">
-      <nav className="flex gap-1 border-b border-[var(--border)]">
+      <nav className="mb-1 flex gap-2 border-b border-[var(--border)]">
         <TabButton current={tab === "leads"} onClick={() => setTab("leads")} label="מתעניינים" count={leads.length} />
         <TabButton current={tab === "regs"} onClick={() => setTab("regs")} label="נרשמים" count={regs.length} />
         <TabButton current={tab === "journey"} onClick={() => setTab("journey")} label="מסע לקוח" />
@@ -215,37 +216,65 @@ export function EventBoard({
 
       {tab === "leads" && (
         <>
-          <div className="-mt-1 flex items-center gap-4 self-start">
-            <SubTab current={sub === "active"} onClick={() => setSub("active")} label="בטיפול" count={active.length} />
-            <SubTab current={sub === "next"} onClick={() => setSub("next")} label="ריטריט הבא" count={next.length} />
-            <SubTab current={sub === "irrelevant"} onClick={() => setSub("irrelevant")} label="לא רלוונטיים" count={irrelevant.length} />
+          {/* שורה אחת של סינון. "הכל" = מי שבטיפול. ריטריט הבא ולא רלוונטי
+              נדחפים לקצה השני של השורה — "בצד" — ולא נספרים ב"הכל". */}
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterChip active={filter === null} onClick={() => setFilter(null)} label="הכל" count={active.length} />
+            {chips.map((s) => (
+              <FilterChip
+                key={s.label}
+                active={filter === s.label}
+                onClick={() => setFilter(filter === s.label ? null : s.label)}
+                label={s.label}
+                tone={s.tone}
+                count={active.filter((l) => l.status === s.label).length}
+              />
+            ))}
+            <div className="ms-auto flex items-center gap-2">
+              <span className="text-[11px] font-medium text-[var(--subtle)]">בצד</span>
+              <FilterChip
+                active={filter === LEAD_NEXT_RETREAT}
+                onClick={() => setFilter(filter === LEAD_NEXT_RETREAT ? null : LEAD_NEXT_RETREAT)}
+                label={LEAD_NEXT_RETREAT}
+                tone={toneOf(statuses, LEAD_NEXT_RETREAT) ?? "orange"}
+                count={next.length}
+                quiet
+              />
+              <FilterChip
+                active={filter === LEAD_IRRELEVANT}
+                onClick={() => setFilter(filter === LEAD_IRRELEVANT ? null : LEAD_IRRELEVANT)}
+                label={LEAD_IRRELEVANT}
+                tone={toneOf(statuses, LEAD_IRRELEVANT) ?? "red"}
+                count={irrelevant.length}
+                quiet
+              />
+            </div>
           </div>
 
-          {sub === "active" && (
-            <LeadsTable
-              leads={active}
-              statuses={statuses}
-              setStatuses={setStatuses}
-              onStatus={changeStatus}
-              onPatch={patchLead}
-              onRegister={setConfirming}
-              onError={(text) => showToast({ text, error: true })}
-            />
-          )}
-          {sub === "next" && (
+          {filter === LEAD_NEXT_RETREAT ? (
             <ParkedTable
               leads={next}
               onPatch={patchLead}
               empty={'מי שיסומן "ריטריט הבא" יעבור לכאן.'}
               note="אלה האנשים לפנות אליהם כשנפתח הריטריט הבא. הם לא מקבלים הודעות ממסע המתעניינים של האירוע הזה."
             />
-          )}
-          {sub === "irrelevant" && (
+          ) : filter === LEAD_IRRELEVANT ? (
             <ParkedTable
               leads={irrelevant}
               onPatch={patchLead}
               empty={'מי שיסומן "לא רלוונטי" יעבור לכאן.'}
               note="מי שכאן לא מקבל הודעות ממסע המתעניינים."
+            />
+          ) : (
+            <LeadsTable
+              leads={filter ? active.filter((l) => l.status === filter) : active}
+              anyLeads={active.length > 0}
+              statuses={statuses}
+              setStatuses={setStatuses}
+              onStatus={changeStatus}
+              onPatch={patchLead}
+              onRegister={setConfirming}
+              onError={(text) => showToast({ text, error: true })}
             />
           )}
         </>
@@ -295,30 +324,26 @@ export function EventBoard({
 
 function TabButton({ current, onClick, label, count }: { current: boolean; onClick: () => void; label: string; count?: number }) {
   return (
-    <button type="button" className="tab inline-flex items-center gap-2" aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button
+      type="button"
+      // הלשונית הפעילה: רקע בגוון הראשי, קו עבה ותווית כהה — ניכרת במבט.
+      // השאר שקטות: בלי רקע, ותווית אפורה.
+      className={`tab inline-flex items-center gap-2 rounded-t-xl !border-b-[3px] !px-5 !py-2.5 text-base font-semibold ${
+        current ? "bg-[var(--primary-soft)]" : "hover:bg-[var(--surface-sunken)]"
+      }`}
+      aria-current={current ? "page" : undefined}
+      onClick={onClick}
+    >
       {label}
       {count !== undefined && (
-        <span className="rounded-full bg-[var(--surface-sunken)] px-1.5 text-[11px] tabular-nums text-[var(--muted)]">
+        <span
+          className={`min-w-[24px] rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
+            current ? "bg-[var(--primary)] text-[var(--on-primary)]" : "bg-[var(--surface-sunken)] text-[var(--muted)]"
+          }`}
+        >
           {count}
         </span>
       )}
-    </button>
-  );
-}
-
-function SubTab({ current, onClick, label, count }: { current: boolean; onClick: () => void; label: string; count: number }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex items-center gap-1 border-b py-0.5 text-xs transition-colors ${
-        current
-          ? "border-[var(--foreground)] font-medium text-[var(--foreground)]"
-          : "border-transparent text-[var(--subtle)] hover:text-[var(--muted)]"
-      }`}
-    >
-      {label}
-      <span className="text-[10px] tabular-nums text-[var(--subtle)]">{count}</span>
     </button>
   );
 }
@@ -327,6 +352,7 @@ function SubTab({ current, onClick, label, count }: { current: boolean; onClick:
 
 function LeadsTable({
   leads,
+  anyLeads,
   statuses,
   setStatuses,
   onStatus,
@@ -335,6 +361,7 @@ function LeadsTable({
   onError,
 }: {
   leads: BoardLead[];
+  anyLeads: boolean;
   statuses: LeadStatus[];
   setStatuses: (s: LeadStatus[]) => void;
   onStatus: (lead: BoardLead, status: string) => void;
@@ -342,32 +369,20 @@ function LeadsTable({
   onRegister: (lead: BoardLead) => void;
   onError: (text: string) => void;
 }) {
-  const [filter, setFilter] = useState<string | null>(null);
-  const shown = filter ? leads.filter((l) => l.status === filter) : leads;
-  const chips = statuses.filter((s) => !PARKED_LEAD_STATUSES.includes(s.label));
+  const shown = leads;
 
   if (!leads.length) {
     return (
       <div className="card text-center text-sm text-[var(--muted)]">
-        אין כרגע מתעניינים בטיפול. לידים מטופס במטא ומדף ההרשמה ייכנסו לכאן מעצמם.
+        {anyLeads
+          ? "אין כרגע אף אחד בסטטוס הזה."
+          : "אין כרגע מתעניינים בטיפול. לידים מטופס במטא ומדף ההרשמה ייכנסו לכאן מעצמם."}
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <FilterChip active={filter === null} onClick={() => setFilter(null)} label={`הכל · ${leads.length}`} />
-        {chips.map((s) => (
-          <FilterChip
-            key={s.label}
-            active={filter === s.label}
-            onClick={() => setFilter(filter === s.label ? null : s.label)}
-            label={`${s.label} · ${leads.filter((l) => l.status === s.label).length}`}
-          />
-        ))}
-      </div>
-
       <div className="table-wrap">
         <table className="w-full min-w-[1100px]">
           <thead>
@@ -461,18 +476,59 @@ function LeadsTable({
   );
 }
 
-function FilterChip({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
+/**
+ * צ'יפ סינון: נקודה בצבע הסטטוס — אותו צבע של השורות בטבלה — כך שהשורה
+ * העליונה היא גם המקרא. נבחר = רקע בגוון הסטטוס ומסגרת בצבעו.
+ * quiet = הקבוצה שבצד: בלי מסגרת עד שבוחרים בה.
+ */
+function FilterChip({
+  active,
+  onClick,
+  label,
+  count,
+  tone,
+  quiet,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  count: number;
+  tone?: LeadStatusTone;
+  quiet?: boolean;
+}) {
+  const color = tone ? TONE_FG[tone] : "var(--primary)";
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+      aria-pressed={active}
+      className={`inline-flex h-8 items-center gap-2 rounded-full border ps-3 pe-1.5 text-[13px] font-medium transition-[background-color,border-color,color] duration-150 ${
         active
-          ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
-          : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)]"
+          ? "text-[var(--foreground)]"
+          : quiet
+            ? "border-transparent text-[var(--muted)] hover:bg-[var(--surface-sunken)] hover:text-[var(--foreground)]"
+            : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--foreground)]"
       }`}
+      style={
+        active
+          ? {
+              background: `color-mix(in oklab, ${color} 13%, var(--surface))`,
+              borderColor: `color-mix(in oklab, ${color} 55%, var(--surface))`,
+            }
+          : undefined
+      }
     >
+      {tone && <i className="block size-2 shrink-0 rounded-full" style={{ background: color }} aria-hidden />}
       {label}
+      <span
+        className="min-w-[22px] rounded-full px-1.5 py-px text-center text-[11px] font-semibold tabular-nums"
+        style={{
+          background: active ? `color-mix(in oklab, ${color} 22%, var(--surface))` : "var(--surface-sunken)",
+          color: active ? "var(--foreground)" : "var(--subtle)",
+        }}
+      >
+        {count}
+      </span>
     </button>
   );
 }
