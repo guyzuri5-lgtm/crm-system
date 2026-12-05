@@ -182,7 +182,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
         initialStatuses={(statusesRaw ?? []) as LeadStatus[]}
         journey={
           <Suspense fallback={<EventJourneySkeleton />}>
-            <EventJourney eventId={event.id} />
+            <EventJourney eventId={event.id} eventName={event.name} />
           </Suspense>
         }
       />

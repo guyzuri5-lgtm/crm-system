@@ -529,6 +529,9 @@ export type Database = {
           meta_category: string | null;
           meta_rejected_reason: string | null;
           meta_synced_at: string | null;
+          /** נוספו ב-0061 — הבעלים של התבנית. שניהם ריקים = תבנית כללית. */
+          event_id: string | null;
+          course_id: string | null;
           created_at: string;
         };
         Insert: Partial<Database["public"]["Tables"]["message_templates"]["Row"]> & {

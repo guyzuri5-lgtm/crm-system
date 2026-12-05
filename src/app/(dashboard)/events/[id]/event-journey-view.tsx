@@ -7,6 +7,7 @@ import {
   type CanvasEdge,
   type CanvasNode,
   type CanvasTemplate,
+  type TemplateScope,
 } from "../../journeys/[id]/canvas";
 import { createEventJourneyAction, toggleEventJourneyAction } from "../actions";
 
@@ -22,6 +23,7 @@ export function EventJourneyView({
   savedEntry = null,
   nodes = [],
   templates = [],
+  scope,
   edges = [],
 }: {
   eventId: string;
@@ -31,6 +33,7 @@ export function EventJourneyView({
   savedEntry?: { x: number; y: number } | null;
   nodes?: CanvasNode[];
   templates?: CanvasTemplate[];
+  scope?: TemplateScope;
   edges?: CanvasEdge[];
 }) {
   if (!journey) {
@@ -105,6 +108,7 @@ export function EventJourneyView({
         savedEntry={savedEntry}
         nodes={nodes}
         templates={templates}
+        scope={scope ?? { eventId, courseId: null, label: null, placeholders: [] }}
         edges={edges}
       />
 

@@ -6,6 +6,14 @@ import {
   type MessageTemplate,
 } from "@/lib/supabase/database.types";
 import { EventJourneyView } from "./event-journey-view";
+import { TemplateLibrary, type CopySource } from "@/components/template-library";
+import {
+  loadTemplateCatalog,
+  placeholdersFor,
+  scopeTemplates,
+  type TemplateCatalog,
+  type TemplateOwner,
+} from "@/lib/template-scope";
 
 /**
  * מסע המתעניינים של האירוע, עם הקנבס עצמו — לא קישור אליו.
@@ -17,23 +25,47 @@ import { EventJourneyView } from "./event-journey-view";
  * באירוע: כך גם מסע שנוצר קודם ממסך המסעות מופיע כאן, בלי שיוך נוסף.
  * אם יש יותר מאחד, האחרון שנוצר מוצג והשאר מקושרים.
  */
-export async function EventJourney({ eventId }: { eventId: string }) {
+export async function EventJourney({ eventId, eventName }: { eventId: string; eventName: string }) {
   const db = supabaseAdmin();
+  const owner: TemplateOwner = { eventId, courseId: null };
 
-  const { data: journeysRaw, error } = await db
-    .from("journeys")
-    .select("*")
-    .eq("entry_type", "event_interest")
-    .eq("entry_value->>event_id", eventId)
-    .order("created_at", { ascending: false });
+  // התבניות של האירוע לא תלויות במסע, ולכן נשלפות באותו גל עם המסע עצמו.
+  const [{ data: journeysRaw, error }, catalog, eventsRes, coursesRes] = await Promise.all([
+    db
+      .from("journeys")
+      .select("*")
+      .eq("entry_type", "event_interest")
+      .eq("entry_value->>event_id", eventId)
+      .order("created_at", { ascending: false }),
+    loadTemplateCatalog(),
+    db.from("events").select("id, name").order("starts_at", { ascending: false }),
+    db.from("courses").select("id, name").order("name"),
+  ]);
   if (error) throw error;
 
   const journeys = (journeysRaw ?? []) as Journey[];
   const journey = journeys[0];
 
-  if (!journey) return <EventJourneyView eventId={eventId} journey={null} />;
+  const library = (usedIds: string[]) => (
+    <TemplateLibrary
+      templates={scopeTemplates(catalog, owner, usedIds)}
+      owner={owner}
+      ownerLabel={eventName}
+      placeholders={placeholdersFor(owner)}
+      copySources={copySources(catalog, eventId, eventsRes.data ?? [], coursesRes.data ?? [])}
+    />
+  );
 
-  // גל אחד: הכרטיסיות, החצים, התבניות ומי עומד איפה.
+  if (!journey) {
+    return (
+      <div className="flex flex-col gap-4">
+        <EventJourneyView eventId={eventId} journey={null} />
+        {library([])}
+      </div>
+    );
+  }
+
+  // גל שני: הכרטיסיות, החצים ומי עומד איפה — תלויים במזהה המסע.
   const [stepsRes, edgesRes, templatesRes, activeRes] = await Promise.all([
     db.from("journey_steps").select("*").eq("journey_id", journey.id).order("created_at"),
     db.from("journey_edges").select("*").eq("journey_id", journey.id).order("priority", { ascending: true }),
@@ -61,7 +93,10 @@ export async function EventJourney({ eventId }: { eventId: string }) {
   }
   const totalActive = activeRes.data?.length ?? 0;
 
+  const usedIds = steps.map((s) => s.template_id);
+
   return (
+    <div className="flex flex-col gap-4">
     <EventJourneyView
       eventId={eventId}
       journey={{ id: journey.id, name: journey.name, active: journey.active }}
@@ -89,14 +124,8 @@ export async function EventJourney({ eventId }: { eventId: string }) {
         preview: templateById.get(s.template_id)?.body?.slice(0, 120),
         standing: standingByStep.get(s.id) ?? 0,
       }))}
-      templates={templates.map((t) => ({
-        id: t.id,
-        name: t.name,
-        channel: t.channel,
-        body: t.body,
-        metaTemplateName: t.meta_template_name,
-        metaStatus: t.meta_status,
-      }))}
+      templates={scopeTemplates(catalog, owner, usedIds)}
+      scope={{ ...owner, label: eventName, placeholders: placeholdersFor(owner) }}
       edges={edges.map((e) => ({
         id: e.id,
         fromId: e.from_step_id,
@@ -104,7 +133,27 @@ export async function EventJourney({ eventId }: { eventId: string }) {
         condition: e.condition,
       }))}
     />
+    {library(usedIds)}
+    </div>
   );
+}
+
+/** אירועים וקורסים אחרים שיש להם תבניות, להעתקה לאירוע הזה. */
+function copySources(
+  catalog: TemplateCatalog,
+  eventId: string,
+  events: { id: string; name: string }[],
+  courses: { id: string; name: string }[]
+): CopySource[] {
+  if (!catalog.migrated) return [];
+  const pick = (match: (t: (typeof catalog.all)[number]) => boolean) =>
+    catalog.all.filter(match).map((t) => ({ id: t.id, name: t.name, channel: t.channel }));
+  return [
+    ...events
+      .filter((e) => e.id !== eventId)
+      .map((e) => ({ label: e.name, templates: pick((t) => t.event_id === e.id) })),
+    ...courses.map((c) => ({ label: `קורס: ${c.name}`, templates: pick((t) => t.course_id === c.id) })),
+  ].filter((s) => s.templates.length > 0);
 }
 
 export function EventJourneySkeleton() {

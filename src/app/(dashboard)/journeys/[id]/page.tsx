@@ -23,6 +23,7 @@ import {
 } from "../actions";
 import { ActionForm } from "@/components/action-form";
 import { JourneyCanvas } from "./canvas";
+import { loadTemplateCatalog, ownerOfJourney, placeholdersFor, scopeTemplates } from "@/lib/template-scope";
 import { JourneySimulation } from "./simulation";
 
 export const dynamic = "force-dynamic";
@@ -53,6 +54,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ id: st
     stepStatsRes,
     { data: coursesRaw },
     { data: eventsRaw },
+    templateCatalog,
   ] = await Promise.all([
     db.from("journeys").select("*").eq("id", id).maybeSingle(),
     db.from("journey_steps").select("*").eq("journey_id", id).order("created_at"),
@@ -78,12 +80,16 @@ export default async function JourneyPage({ params }: { params: Promise<{ id: st
     // המוצרים, לבחירת "עצור כשרוכש". באותו גל ולא בשאילתה נוספת אחריו.
     db.from("courses").select("id, name").order("name"),
     db.from("events").select("id, name").order("starts_at", { ascending: false }),
+    // התבניות של המסע מסוננות לפי האירוע או הקורס שלו (0061). הקטלוג לא תלוי
+    // במסע, ולכן נשלף כאן ולא בגל שני אחרי שידוע של מי המסע.
+    loadTemplateCatalog(),
   ]);
 
   if (error) throw error;
   if (!journeyRaw) notFound();
 
   const journey = journeyRaw as Journey;
+  const templateOwner = ownerOfJourney(journey.entry_value);
 
   if (stepsRes.error) throw stepsRes.error;
   if (templatesRes.error) throw templatesRes.error;
@@ -319,14 +325,20 @@ export default async function JourneyPage({ params }: { params: Promise<{ id: st
             preview: templateById.get(s.template_id)?.body?.slice(0, 120),
             standing: standingByStep.get(s.id) ?? 0,
           }))}
-          templates={templates.map((t) => ({
-            id: t.id,
-            name: t.name,
-            channel: t.channel,
-            body: t.body,
-            metaTemplateName: t.meta_template_name,
-            metaStatus: t.meta_status,
-          }))}
+          templates={scopeTemplates(
+            templateCatalog,
+            templateOwner,
+            steps.map((s) => s.template_id)
+          )}
+          scope={{
+            ...templateOwner,
+            label: templateOwner.eventId
+              ? ((eventsRaw ?? []).find((e) => e.id === templateOwner.eventId)?.name ?? "האירוע")
+              : templateOwner.courseId
+                ? ((coursesRaw ?? []).find((c) => c.id === templateOwner.courseId)?.name ?? "הקורס")
+                : null,
+            placeholders: placeholdersFor(templateOwner, journey.entry_type === "booking"),
+          }}
           edges={edges.map((e) => ({
             id: e.id,
             fromId: e.from_step_id,

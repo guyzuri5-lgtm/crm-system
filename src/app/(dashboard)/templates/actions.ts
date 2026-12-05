@@ -1,83 +1,178 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyTeamMember } from "@/lib/dal";
 import { listTemplateBlockers } from "./blockers";
+import type { ActionResult } from "@/lib/action-result";
 
-/**
- * תבנית — וואטסאפ או מייל.
- *
- * עד 24.11.2026 תבנית וואטסאפ נוצרה רק דרך מטא, כי מחוץ לחלון 24 השעות מטא
- * מתירה רק נוסח שאישרה. מאז הוואטסאפ יוצא דרך הגשר (src/lib/whatsapp-bridge.ts),
- * שאין בו חלון ואין אישור — תבנית היא פשוט טקסט עם מציינים.
- *
- * בוואטסאפ אפשר לכתוב כמה גרסאות לאותה הודעה, מופרדות בשורה של שלושה מקפים
- * (---). בכל שליחה נבחרת אחת באקראי (ר' pickVariant ב-src/lib/templates.ts),
- * כדי שלא ייצאו עשרות הודעות זהות — החתימה הכי ברורה של בוט.
- */
-const createTemplateSchema = z.object({
-  name: z.string().min(1, "חובה למלא שם לתבנית"),
+// ── יצירה ועריכה מכל מקום (0061) ────────────────────────────────────────────
+//
+// הפעולות למטה נקראות מרכיבי לקוח: מתוך כרטיסייה במסע, מרשימת התבניות שבדף
+// האירוע ומעמוד התבניות. הן מחזירות תוצאה ולא זורקות, כי שגיאה שנזרקת
+// מ-Server Action לא מגיעה למשתמש בפרודקשן (ר' src/lib/action-result.ts).
+
+export type SaveTemplateResult = { ok: true; id: string } | { ok: false; error: string };
+
+const saveTemplateSchema = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1, "חסר שם לתבנית").max(80, "השם ארוך מדי"),
   channel: z.enum(["whatsapp", "email"]),
-  subject: z.string().optional(),
-  body: z.string().min(1, "חובה למלא תוכן"),
+  subject: z.string().trim().optional(),
+  body: z.string().trim().min(1, "חסר תוכן לתבנית"),
+  event_id: z.string().uuid().nullable(),
+  course_id: z.string().uuid().nullable(),
 });
 
-export async function createTemplateAction(formData: FormData) {
-  await verifyTeamMember();
-
-  const parsed = createTemplateSchema.safeParse({
-    name: formData.get("name"),
-    channel: formData.get("channel") || "whatsapp",
-    subject: formData.get("subject") || undefined,
-    body: formData.get("body"),
-  });
-  if (!parsed.success) {
-    throw new Error(parsed.error.issues.map((i) => i.message).join(", "));
-  }
-
-  const { error } = await supabaseAdmin()
-    .from("message_templates")
-    .insert({
-      name: parsed.data.name,
-      channel: parsed.data.channel,
-      body: parsed.data.body,
-      // לוואטסאפ אין כותרת. גם אם מולאה בטעות לפני שהוחלף הערוץ — לא נשמרת.
-      subject: parsed.data.channel === "email" ? (parsed.data.subject ?? null) : null,
-    });
-  if (error) throw error;
-
+/** כל מקום שמציג תבניות. עריכה בכרטיסייה צריכה להופיע גם ברשימה וגם בעמוד. */
+function revalidateTemplateScreens() {
   revalidatePath("/templates");
+  revalidatePath("/events/[id]", "page");
+  revalidatePath("/journeys/[id]", "page");
+  revalidatePath("/courses/[id]", "page");
 }
 
 /**
- * מחיקה — ובעיקר, מה קורה כשהיא חסומה.
+ * יצירה (בלי id) או עריכה (עם id).
  *
- * קודם נזרקה כאן שגיאה עם הסבר בעברית, והיא לא הגיעה לאיש: Next מסתירה
- * בפרודקשן את הטקסט של שגיאה שנזרקת מ-Server Action ומחליפה אותו בגנרית של
- * React ("Minified React error #441"). ההסבר היה נכון ובלתי נראה.
- *
- * לכן הבדיקה נעשית מראש, והחסימה מוחזרת כניווט ולא כשגיאה. ב-URL נוסע רק
- * המזהה — את הנוסח מרכיב העמוד מהנתונים החיים, כך שאין טקסט חופשי שעובר
- * דרך שורת הכתובת ואין הודעה שמתיישנת מול המצב במסד.
+ * בעריכה הערוץ והבעלים לא משתנים: כרטיסייה שמחזיקה בתבנית קיבלה את הערוץ
+ * שלה בזמן השמירה, ותבנית מייל שהופכת לוואטסאפ הייתה יוצאת בערוץ הלא נכון.
  */
-export async function deleteTemplateAction(formData: FormData) {
+export async function saveTemplateAction(formData: FormData): Promise<SaveTemplateResult> {
+  // מחוץ ל-try: verifyTeamMember מנתב להתחברות דרך זריקה, ואסור לבלוע אותה.
   await verifyTeamMember();
+  try {
 
-  const id = String(formData.get("id") ?? "");
+    const parsed = saveTemplateSchema.safeParse({
+      id: formData.get("id") || undefined,
+      name: formData.get("name") ?? "",
+      channel: formData.get("channel") || "whatsapp",
+      subject: formData.get("subject") || undefined,
+      body: formData.get("body") ?? "",
+      event_id: formData.get("event_id") || null,
+      course_id: formData.get("course_id") || null,
+    });
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues.map((i) => i.message).join(", ") };
+    }
+    const d = parsed.data;
+    const db = supabaseAdmin();
 
-  const blockers = await listTemplateBlockers();
-  if (blockers.has(id)) redirect(`/templates?blocked=${id}`);
+    if (d.id) {
+      const { data: current, error: readError } = await db
+        .from("message_templates")
+        .select("channel")
+        .eq("id", d.id)
+        .maybeSingle();
+      if (readError) throw readError;
+      if (!current) return { ok: false, error: "התבנית לא נמצאה. אולי נמחקה בינתיים." };
 
-  const { error } = await supabaseAdmin().from("message_templates").delete().eq("id", id);
-  if (error) {
-    // 23503 = הפרת מפתח זר. אחרי הבדיקה שלמעלה זה אומר שמסע או כלל נוצרו
-    // בין הבדיקה למחיקה — נדיר, אבל התשובה זהה.
-    if (error.code === "23503") redirect(`/templates?blocked=${id}`);
-    throw error;
+      const { error } = await db
+        .from("message_templates")
+        .update({
+          name: d.name,
+          body: d.body,
+          subject: current.channel === "email" ? (d.subject ?? null) : null,
+        })
+        .eq("id", d.id);
+      if (error) throw error;
+      revalidateTemplateScreens();
+      return { ok: true, id: d.id };
+    }
+
+    if (d.event_id && d.course_id) {
+      return { ok: false, error: "תבנית שייכת לאירוע או לקורס, לא לשניהם." };
+    }
+
+    const { data: created, error } = await db
+      .from("message_templates")
+      .insert({
+        name: d.name,
+        channel: d.channel,
+        body: d.body,
+        subject: d.channel === "email" ? (d.subject ?? null) : null,
+        event_id: d.event_id,
+        course_id: d.course_id,
+      })
+      .select("id")
+      .single();
+    if (error) {
+      // 42703 = עמודה לא קיימת: הקוד עלה לפני שמיגרציה 0061 הודבקה.
+      if (error.code === "42703" || error.code === "PGRST204") {
+        return { ok: false, error: "צריך להריץ קודם את מיגרציה 0061 במסד." };
+      }
+      throw error;
+    }
+    revalidateTemplateScreens();
+    return { ok: true, id: created.id };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "השמירה נכשלה. נסה שוב." };
   }
+}
 
-  revalidatePath("/templates");
+/**
+ * מחיקה. מסע, כלל או תזכורת שמחזיקים בתבנית חוסמים אותה (ON DELETE RESTRICT),
+ * כי שלב בלי תוכן מתגלה רק כשהמערכת מגיעה לשלוח — על לקוח אמיתי. הבדיקה
+ * נעשית מראש כדי לומר *מי* מחזיק בה.
+ */
+export async function removeTemplateAction(id: string): Promise<ActionResult> {
+  // מחוץ ל-try: verifyTeamMember מנתב להתחברות דרך זריקה, ואסור לבלוע אותה.
+  await verifyTeamMember();
+  try {
+    const blockers = await listTemplateBlockers();
+    const holders = blockers.get(id);
+    if (holders) return { ok: false, error: `התבנית עדיין בשימוש: ${holders.join(", ")}.` };
+
+    const { error } = await supabaseAdmin().from("message_templates").delete().eq("id", id);
+    if (error) {
+      if (error.code === "23503") return { ok: false, error: "התבנית נכנסה לשימוש בינתיים. רענן ונסה שוב." };
+      throw error;
+    }
+    revalidateTemplateScreens();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "המחיקה נכשלה. נסה שוב." };
+  }
+}
+
+/**
+ * העתקת תבניות מאירוע או קורס אחר.
+ *
+ * עותק ולא שיוך משותף: ריטריט חדש מתחיל מהנוסחים של הקודם, ומשנה אותם בלי
+ * לגעת במסע של הקודם, שאולי עוד רץ.
+ */
+export async function copyTemplatesAction(
+  ids: string[],
+  owner: { eventId: string | null; courseId: string | null }
+): Promise<ActionResult> {
+  // מחוץ ל-try: verifyTeamMember מנתב להתחברות דרך זריקה, ואסור לבלוע אותה.
+  await verifyTeamMember();
+  try {
+    const parsedIds = z.array(z.string().uuid()).min(1, "לא נבחרה אף תבנית").safeParse(ids);
+    if (!parsedIds.success) return { ok: false, error: parsedIds.error.issues[0].message };
+
+    const db = supabaseAdmin();
+    const { data: sources, error: readError } = await db
+      .from("message_templates")
+      .select("name, channel, subject, body")
+      .in("id", parsedIds.data);
+    if (readError) throw readError;
+
+    const { error } = await db.from("message_templates").insert(
+      (sources ?? []).map((t) => ({
+        name: t.name,
+        channel: t.channel,
+        subject: t.subject,
+        body: t.body,
+        event_id: owner.eventId,
+        course_id: owner.eventId ? null : owner.courseId,
+      }))
+    );
+    if (error) throw error;
+    revalidateTemplateScreens();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "ההעתקה נכשלה. נסה שוב." };
+  }
 }

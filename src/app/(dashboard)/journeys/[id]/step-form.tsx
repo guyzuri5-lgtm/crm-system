@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState, useTransition } from "react";
 import type { StepTiming } from "@/lib/supabase/database.types";
 import { addNodeAction, updateNodeAction } from "./graph-actions";
-import type { CanvasNode, CanvasTemplate } from "./canvas";
+import type { CanvasNode, CanvasTemplate, TemplateScope } from "./canvas";
+import { TemplateEditor } from "@/components/template-editor";
 
 /**
  * הטופס האחד של הכרטיסייה — יצירה ועריכה.
@@ -26,13 +26,17 @@ import type { CanvasNode, CanvasTemplate } from "./canvas";
 export function StepForm({
   journeyId,
   templates,
+  scope,
   bookingEntry,
   node,
   draftPos,
   onSaved,
 }: {
   journeyId: string;
+  /** רק התבניות של האירוע או הקורס של המסע, ועוד מה שהכרטיסיות כבר משתמשות בו. */
   templates: CanvasTemplate[];
+  /** למי שייכות התבניות של המסע — לשם נשמרת תבנית שנוצרת מכאן (0061). */
+  scope: TemplateScope;
   /** האם הכניסה למסע היא "קבע פגישה" — רק אז יש פגישה לעגן אליה תזמון. */
   bookingEntry: boolean;
   /** כרטיסייה קיימת = מצב עריכה. */
@@ -46,6 +50,9 @@ export function StepForm({
   const [error, setError] = useState<string | null>(null);
   // התבנית נשלטת (ולא defaultValue) כדי שהתצוגה המקדימה תתעדכן עם הבחירה.
   const [templateId, setTemplateId] = useState(node?.templateId ?? "");
+  // תבנית חדשה נוצרת מתוך הכרטיסייה, בלי לצאת לעמוד התבניות. נפתח מעצמו כשאין
+  // עדיין אף תבנית — אחרת הכרטיסייה הייתה ריקה ממה לבחור.
+  const [creating, setCreating] = useState(templates.length === 0);
   // גם התזמון נשלט, כי שורת הדוגמה ("תישלח ביום שלישי ב-20:00") מחושבת ממנו.
   const [timing, setTiming] = useState<StepTiming>(node?.timing ?? "relative");
   const [waitDays, setWaitDays] = useState(node?.waitDays ?? 0);
@@ -63,18 +70,6 @@ export function StepForm({
         ? "border-[var(--primary)] bg-[var(--surface)]"
         : "border-[var(--border)] bg-[var(--background)] text-[var(--muted)]"
     }`;
-
-  if (!templates.length) {
-    return (
-      <p className="text-sm text-[var(--danger)]">
-        אין עדיין תבניות במערכת. צרו אחת ב
-        <Link href="/templates" className="underline">
-          עמוד תבניות הודעה
-        </Link>{" "}
-        — בלעדיה אי אפשר להוסיף כרטיסייה.
-      </p>
-    );
-  }
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -124,7 +119,38 @@ export function StepForm({
         אין שדה ערוץ — הוא נגזר מהתבנית בשרת, ואי-התאמה בלתי אפשרית.
       */}
       <div className="flex flex-col gap-2 md:col-span-3">
-        <p className="text-sm font-medium">מה שולחים</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-medium">מה שולחים</p>
+            <p className="text-xs text-[var(--subtle)]">
+              {scope.label ? `התבניות של ${scope.label} בלבד.` : "התבניות הכלליות, שלא שייכות לאירוע או לקורס."}
+            </p>
+          </div>
+          {!creating && (
+            <button type="button" className="btn-ghost" onClick={() => setCreating(true)}>
+              + תבנית חדשה
+            </button>
+          )}
+        </div>
+
+        {creating && (
+          <div className="rounded-xl border-2 border-dashed border-[var(--primary)] bg-[var(--primary-soft)] p-4">
+            <p className="mb-3 text-sm font-semibold">
+              {scope.label ? `תבנית חדשה ל${scope.label}` : "תבנית חדשה"}
+            </p>
+            <TemplateEditor
+              owner={scope}
+              placeholders={scope.placeholders}
+              saveLabel="צור ושים בכרטיסייה"
+              onSaved={(id) => {
+                setTemplateId(id);
+                setCreating(false);
+              }}
+              onCancel={templates.length ? () => setCreating(false) : undefined}
+            />
+          </div>
+        )}
+
         {templates.map((t) => {
           const active = t.id === templateId;
           return (
@@ -158,25 +184,34 @@ export function StepForm({
                 >
                   {t.channel === "email" ? "מייל" : "וואטסאפ"}
                 </span>
+                {!t.owned && (
+                  <span
+                    className="pill"
+                    title="התבנית לא שייכת למקום הזה, ומופיעה כי כרטיסייה כבר משתמשת בה"
+                  >
+                    כללית
+                  </span>
+                )}
               </div>
 
+              {/* הנוסח של התבנית הנבחרת נערך ישר כאן. */}
               {active && (
-                <div className="mt-2">
-                  <p
-                    className={`rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
-                      t.channel === "email" ? "bg-[var(--nav-blue-soft)]" : "bg-[var(--ok-soft)]"
-                    }`}
-                  >
-                    {t.body}
-                  </p>
+                <div className="mt-3">
+                  <TemplateEditor
+                    key={t.id}
+                    template={t}
+                    owner={scope}
+                    placeholders={scope.placeholders}
+                    usageHere={node?.templateId === t.id ? 1 : 0}
+                  />
                 </div>
               )}
             </div>
           );
         })}
-        {!templateId && (
+        {!templateId && templates.length > 0 && (
           <p className="px-1 text-xs text-[var(--subtle)]">
-            בחרו תבנית — ההודעה שתישלח ללקוח תוצג במלואה בתוך הכרטיס.
+            בחר תבנית — הנוסח שלה ייפתח לעריכה בתוך הכרטיס.
           </p>
         )}
       </div>

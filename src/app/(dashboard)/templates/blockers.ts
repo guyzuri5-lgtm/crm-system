@@ -53,8 +53,3 @@ export async function listTemplateBlockers(): Promise<Map<string, string[]>> {
 
   return blockers;
 }
-
-/** המשפט שמוצג למשתמש. אותו נוסח בכרטיס ובהודעה שאחרי ניסיון מחיקה. */
-export function blockedExplanation(templateName: string, holders: string[]): string {
-  return `אי אפשר למחוק את התבנית "${templateName}" — היא עדיין בשימוש: ${holders.join(", ")}.`;
-}

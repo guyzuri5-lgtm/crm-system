@@ -56,14 +56,30 @@ export interface CanvasNode {
   standing?: number;
 }
 
-/** התבניות הזמינות לבחירה בפאנל, עם התוכן להצגה. */
+/** התבניות הזמינות לבחירה בפאנל, עם התוכן להצגה ולעריכה. */
 export interface CanvasTemplate {
   id: string;
   name: string;
   channel: string;
+  subject: string | null;
   body: string;
-  metaTemplateName: string | null;
-  metaStatus: string | null;
+  /** false = כללית או של מקום אחר, ומוצגת רק כי כרטיסייה כבר משתמשת בה. */
+  owned: boolean;
+  /** בכמה כרטיסיות, בכל המסעות. */
+  cards: number;
+}
+
+/**
+ * למי שייכות התבניות של המסע (0061): האירוע או הקורס שבכניסה, או אף אחד.
+ * תבנית שנוצרת מתוך כרטיסייה נשמרת לשם.
+ */
+export interface TemplateScope {
+  eventId: string | null;
+  courseId: string | null;
+  /** "ריטריט מדבר" — לשורת ההסבר. ריק = תבניות כלליות. */
+  label: string | null;
+  /** המציינים שאפשר להכניס לנוסח במקום הזה. */
+  placeholders: string[];
 }
 
 export interface CanvasEdge {
@@ -99,6 +115,7 @@ export function JourneyCanvas({
   nodes,
   edges,
   templates,
+  scope,
 }: {
   journeyId: string;
   entryLabel: string;
@@ -109,6 +126,7 @@ export function JourneyCanvas({
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   templates: CanvasTemplate[];
+  scope: TemplateScope;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -700,6 +718,7 @@ export function JourneyCanvas({
           <StepForm
             journeyId={journeyId}
             templates={templates}
+            scope={scope}
             bookingEntry={bookingEntry}
             draftPos={draft}
             onSaved={(id) => {
@@ -778,6 +797,7 @@ export function JourneyCanvas({
               key={selected.id}
               journeyId={journeyId}
               templates={templates}
+              scope={scope}
               bookingEntry={bookingEntry}
               node={selected}
             />
