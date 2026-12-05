@@ -102,6 +102,10 @@ export async function addNodeAction(formData: FormData) {
 
   revalidatePath(`/journeys/${parsed.data.journey_id}`);
 
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
+
   // ה-id חוזר כדי שהמשטח יוכל לפתוח את הכרטיסייה החדשה מסומנת מיד.
   return { id: step.id as string };
 }
@@ -141,6 +145,10 @@ export async function updateNodeAction(formData: FormData) {
   if (error) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }
 
 export async function deleteNodeAction(formData: FormData) {
@@ -155,6 +163,10 @@ export async function deleteNodeAction(formData: FormData) {
   if (error) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }
 
 /**
@@ -195,6 +207,10 @@ export async function moveEntryAction(formData: FormData) {
   if (error && !["42703", "PGRST204"].includes(error.code ?? "")) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }
 
 export async function moveNodeAction(formData: FormData) {
@@ -213,6 +229,10 @@ export async function moveNodeAction(formData: FormData) {
   if (error) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }
 
 // ── קשתות ──────────────────────────────────────────────────────────────────
@@ -259,6 +279,10 @@ export async function addEdgeAction(formData: FormData) {
   if (error) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }
 
 export async function deleteEdgeAction(formData: FormData) {
@@ -271,6 +295,10 @@ export async function deleteEdgeAction(formData: FormData) {
   if (error) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }
 
 export async function setEdgeConditionAction(formData: FormData) {
@@ -288,4 +316,8 @@ export async function setEdgeConditionAction(formData: FormData) {
   if (error) throw error;
 
   revalidatePath(`/journeys/${journeyId}`);
+
+  // הקנבס מוטמע גם בדף האירוע, והוא מתרענן רק אם גם הנתיב הזה מסומן.
+
+  revalidatePath("/events/[id]", "page");
 }

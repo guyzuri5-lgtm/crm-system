@@ -198,6 +198,24 @@ export type NewsletterAudience = { type: "all" } | { type: "statuses"; statuses:
 export const EVENT_STAGES = ["interested", "registered", "paid"] as const;
 export type EventStage = (typeof EVENT_STAGES)[number];
 
+// ── מעקב מתעניינים (0060) ────────────────────────────────────────────────────
+
+export const PAYMENT_METHODS = ["העברה", "ביט", "פייבוקס", "אשראי", "מזומן"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const LEAD_STATUS_TONES = ["neutral", "blue", "purple", "yellow", "orange", "red", "green"] as const;
+export type LeadStatusTone = (typeof LEAD_STATUS_TONES)[number];
+
+/** הסטטוסים שהקוד נשען עליהם. השמות זהים לשורות ה-fixed שב-0060. */
+export const LEAD_NEW = "ליד חדש";
+export const LEAD_CALLBACK = "לחזור אליו";
+export const LEAD_NEXT_RETREAT = "ריטריט הבא";
+export const LEAD_IRRELEVANT = "לא רלוונטי";
+/** סטטוסים שמוציאים את הליד מהרשימה הפעילה לתת-לשונית משלו, ומהמסע. */
+export const PARKED_LEAD_STATUSES: readonly string[] = [LEAD_NEXT_RETREAT, LEAD_IRRELEVANT];
+
+export type LeadStatus = Database["public"]["Tables"]["lead_statuses"]["Row"];
+
 export const EVENT_STAGE_LABELS: Record<EventStage, string> = {
   interested: "מתעניין",
   registered: "נרשם, לא שילם",
@@ -975,6 +993,16 @@ export type Database = {
           answers: Record<string, string>;
           created_at: string;
           paid_at: string | null;
+          // ── נוספו ב-0060_event_lead_tracking.sql ──
+          /** סטטוס ההתקשרות. בדרך כלל מ-lead_statuses, אבל גם טקסט חופשי */
+          lead_status: string;
+          /** היום לחזור אליו (YYYY-MM-DD) ושעה לא חובה (HH:MM:SS) */
+          callback_on: string | null;
+          callback_time: string | null;
+          /** "מידע" אצל המתעניינים, "הערות" אצל הנרשמים — אותה עמודה */
+          notes: string | null;
+          amount: number | null;
+          payment_method: PaymentMethod | null;
         };
         Insert: Partial<Database["public"]["Tables"]["event_registrations"]["Row"]> & {
           event_id: string;
@@ -1152,6 +1180,23 @@ export type Database = {
        * ושליפת השם מ-Graph דורשת הרשאת pages_manage_ads שאין לטוקן שלנו.
        * המסך מציג את המזהה עד שניתן שם ידני.
        */
+      // ── נוספה ב-0060_event_lead_tracking.sql ───────────────────────────
+      /** סטטוסי ההתקשרות עם מתעניינים. fixed = הקוד נשען עליו. */
+      lead_statuses: {
+        Row: {
+          label: string;
+          tone: LeadStatusTone;
+          position: number;
+          fixed: boolean;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["lead_statuses"]["Row"]> & {
+          label: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["lead_statuses"]["Row"]>;
+        Relationships: Relationships;
+      };
+
       meta_lead_forms: {
         Row: {
           form_id: string;

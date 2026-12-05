@@ -414,3 +414,80 @@ export async function markPaidAction(formData: FormData): Promise<ActionResult> 
     revalidatePath("/");
   });
 }
+
+// ── מסע המתעניינים ─────────────────────────────────────────────────────────
+
+/**
+ * יוצרת את מסע המתעניינים של האירוע, ישירות מדף האירוע.
+ *
+ * כאן ולא דרך /journeys: הדף מציג את קנבס המסע בתוכו, ולכן יצירה שמעבירה
+ * למסך אחר הייתה מוציאה את המשתמש מהמקום שבו הוא בונה אותו. המסע נוצר
+ * כבוי — הדלקה היא החלטה נפרדת, אחרי שיש בו כרטיסיות.
+ *
+ * "עצור כשרוכש" מוגדר מראש לאותו אירוע: מסע שנועד לשכנע להירשם לא צריך
+ * להמשיך לשלוח למי שכבר שילם.
+ */
+export async function createEventJourneyAction(formData: FormData): Promise<ActionResult> {
+  return toResult(async () => {
+    await verifyTeamMember();
+
+    const eventId = String(formData.get("event_id") ?? "");
+    if (!eventId) throw new Error("חסר מזהה האירוע");
+
+    const db = supabaseAdmin();
+    const { data: event, error: eventError } = await db
+      .from("events")
+      .select("id, name")
+      .eq("id", eventId)
+      .maybeSingle();
+    if (eventError) throw new Error(explain(eventError));
+    if (!event) throw new Error("האירוע לא נמצא");
+
+    const { error } = await db.from("journeys").insert({
+      name: `מתעניינים — ${event.name}`,
+      entry_type: "event_interest",
+      entry_value: { event_id: event.id },
+      stop_on_purchase: { event_id: event.id },
+    });
+    if (error) throw new Error(error.message);
+
+    revalidatePath(`/events/${eventId}`);
+    revalidatePath("/journeys");
+  });
+}
+
+/**
+ * הדלקה וכיבוי של המסע מתוך דף האירוע.
+ *
+ * עותק של toggleJourneyAction עם ActionResult: שם השגיאה נזרקת, ובפרודקשן
+ * היא נבלעת למסך "משהו השתבש" במקום לומר שאי אפשר להדליק מסע ריק.
+ */
+export async function toggleEventJourneyAction(formData: FormData): Promise<ActionResult> {
+  return toResult(async () => {
+    await verifyTeamMember();
+
+    const id = String(formData.get("journey_id") ?? "");
+    const eventId = String(formData.get("event_id") ?? "");
+    const next = formData.get("active") === "true";
+    if (!id) throw new Error("חסר מזהה המסע");
+
+    const db = supabaseAdmin();
+    if (next) {
+      // מסע בלי כרטיסיות היה מצרף את כולם ומסמן אותם "סיים" בלי לשלוח דבר,
+      // וה-unique על (journey_id, contact_id) מונע צירוף חוזר.
+      const { count, error } = await db
+        .from("journey_steps")
+        .select("id", { count: "exact", head: true })
+        .eq("journey_id", id);
+      if (error) throw new Error(error.message);
+      if (!count) throw new Error("קודם מוסיפים למסע לפחות כרטיסייה אחת, ורק אז מפעילים אותו");
+    }
+
+    const { error } = await db.from("journeys").update({ active: next }).eq("id", id);
+    if (error) throw new Error(error.message);
+
+    if (eventId) revalidatePath(`/events/${eventId}`);
+    revalidatePath("/journeys");
+    revalidatePath(`/journeys/${id}`);
+  });
+}

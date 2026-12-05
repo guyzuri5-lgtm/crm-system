@@ -12,6 +12,7 @@ import type {
   StepTiming,
   Booking,
 } from "./supabase/database.types";
+import { PARKED_LEAD_STATUSES } from "./supabase/database.types";
 
 /**
  * מנוע מסעות הלקוח.
@@ -318,13 +319,22 @@ async function enrollForJourney(
     // לא צירף איש — הקהל שלו כולו יושב בשלב השני.
     const eventId = journey.entry_value?.event_id;
     if (!eventId) return 0;
+    //
+    // ומ-0060: מי שסומן בדף האירוע "ריטריט הבא" או "לא רלוונטי" לא נכנס.
+    // הסימון אומר במפורש "אל תשכנע אותו לאירוע הזה".
     const { data, error } = await db
       .from("event_registrations")
-      .select("contact_id")
+      .select("contact_id, lead_status")
       .eq("event_id", eventId)
       .in("stage", ["interested", "registered"]);
     if (error) throw error;
-    candidateIds = Array.from(new Set((data ?? []).map((r) => r.contact_id)));
+    candidateIds = Array.from(
+      new Set(
+        (data ?? [])
+          .filter((r) => !PARKED_LEAD_STATUSES.includes(r.lead_status))
+          .map((r) => r.contact_id)
+      )
+    );
   } else if (journey.entry_type === "course_interest") {
     // אותו נימוק בדיוק כמו באירוע שמעליו, כולל הרחבת השלבים ב-0039.
     const courseId = journey.entry_value?.course_id;

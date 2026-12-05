@@ -1,48 +1,84 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { verifyTeamMember } from "@/lib/dal";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { assertEventsMigrated, countStages, EVENT_TIMEZONE, getEventById, spotsLeft } from "@/lib/events";
 import { formatDateTime } from "@/lib/booking/timezone";
-import {
-  EVENT_SOURCE_LABELS,
-  EVENT_STAGE_LABELS,
-  type Contact,
-  type EventStage,
-  type EventSource,
-  type EventReminder,
-  type MessageTemplate,
+import type {
+  Contact,
+  EventCustomField,
+  EventStage,
+  LeadStatus,
+  PaymentMethod,
 } from "@/lib/supabase/database.types";
-import { ActionForm } from "@/components/action-form";
 import { CopyLink } from "../../booking/copy-link";
 import { CopyEmbed } from "@/components/copy-embed";
-import { EventReminders } from "./reminders";
+import { EventJourney, EventJourneySkeleton } from "./event-journey";
+import { EventBoard, type BoardLead, type BoardRegistrant } from "./event-board";
 import { WebsiteSyncCard } from "@/components/website-sync-card";
-import {
-  markPaidAction,
-  retryEventWordPressSyncAction,
-  toggleEventActiveAction,
-} from "../actions";
+import { retryEventWordPressSyncAction, toggleEventActiveAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
 type RegistrationRow = {
   id: string;
   stage: EventStage;
-  source: EventSource;
   created_at: string;
-  paid_at: string | null;
-  contacts: Contact | null;
+  answers: Record<string, string> | null;
+  lead_status: string;
+  callback_on: string | null;
+  callback_time: string | null;
+  notes: string | null;
+  amount: number | null;
+  payment_method: PaymentMethod | null;
+  contacts: Pick<Contact, "id" | "full_name" | "phone"> | null;
 };
 
-type ReminderRow = EventReminder & { template: MessageTemplate | null };
+// ── תשובות הטופס ────────────────────────────────────────────────────────────
+//
+// answers מגיע משני מקורות: טופס לידים במטא (המפתח הוא השאלה עצמה, עם קווים
+// תחתונים במקום רווחים) ודף ההרשמה של האירוע (המפתח הוא EventCustomField.key).
+// השדות הבסיסיים — שם, טלפון, מייל — כבר מוצגים בעמודות משלהם.
 
-/** תג צבעוני לכל שלב, באותה שפה ויזואלית של תגי הסטטוס במערכת. */
-const STAGE_TONE: Record<EventStage, { bg: string; text: string }> = {
-  paid: { bg: "var(--primary-soft)", text: "var(--primary)" },
-  interested: { bg: "var(--nav-amber-soft)", text: "var(--nav-amber)" },
-  registered: { bg: "var(--nav-pink-soft)", text: "var(--nav-pink)" },
-};
+const SKIPPED_ANSWER_KEYS = new Set([
+  "full_name",
+  "first_name",
+  "last_name",
+  "name",
+  "phone",
+  "phone_number",
+  "email",
+  "inbox_url",
+]);
+
+/** תוויות קצרות לשאלות שגיא שואל שוב ושוב. שאלה אחרת מקבלת את תחילתה. */
+const SHORT_LABELS: [RegExp, string][] = [
+  [/לינה|חלל משותף/, "לינה משותפת"],
+  [/פנוי|בתאריך/, "פנוי בתאריכים"],
+];
+
+const clean = (t: string) => t.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+
+function formAnswers(answers: Record<string, string> | null, fields: EventCustomField[]): BoardLead["answers"] {
+  const labelByKey = new Map(fields.map((f) => [f.key, f.label]));
+  return Object.entries(answers ?? {})
+    .filter(([key, value]) => !SKIPPED_ANSWER_KEYS.has(key) && String(value ?? "").trim())
+    .map(([key, value]) => {
+      const question = labelByKey.get(key) ?? clean(key);
+      const short = SHORT_LABELS.find(([re]) => re.test(question))?.[1];
+      const label = short ?? (question.length > 22 ? `${question.slice(0, 20)}…` : question);
+      return { label, question, answer: clean(String(value)) };
+    });
+}
+
+/** "5.12 · 08:33" בשעון ישראל. בשרת — רכיב הלקוח היה מציג בשעון של הדפדפן. */
+function enteredAt(iso: string): string {
+  const date = new Date(iso);
+  const day = new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "numeric", timeZone: EVENT_TIMEZONE }).format(date);
+  const time = new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: EVENT_TIMEZONE }).format(date);
+  return `${day} · ${time}`;
+}
 
 export default async function EventPage({ params }: PageProps<"/events/[id]">) {
   await verifyTeamMember();
@@ -51,31 +87,63 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
   const event = await getEventById(id);
   if (!event) notFound();
 
-  const [counts, { data, error }, { data: remindersRaw }, { data: templatesRaw }] =
-    await Promise.all([
-      countStages(event.id),
-      supabaseAdmin()
-        .from("event_registrations")
-        .select("id, stage, source, created_at, paid_at, contacts(*)")
-        .eq("event_id", event.id)
-        .order("created_at", { ascending: false })
-        .returns<RegistrationRow[]>(),
-      // התזכורות והתבניות. שגיאה כאן (0027 שטרם רץ) לא מפילה את המסך —
-      // כרטיס התזכורות פשוט יוצג ריק.
-      supabaseAdmin()
-        .from("event_reminders")
-        .select("*, template:message_templates(*)")
-        .eq("event_id", event.id)
-        .order("created_at")
-        .returns<ReminderRow[]>(),
-      supabaseAdmin().from("message_templates").select("*").eq("channel", "whatsapp"),
-    ]);
+  const db = supabaseAdmin();
+  const [counts, { data, error }, { data: statusesRaw, error: statusesError }] = await Promise.all([
+    countStages(event.id),
+    db
+      .from("event_registrations")
+      .select(
+        "id, stage, created_at, answers, lead_status, callback_on, callback_time, notes, amount, payment_method, contacts(id, full_name, phone)"
+      )
+      .eq("event_id", event.id)
+      .order("created_at", { ascending: false })
+      .returns<RegistrationRow[]>(),
+    db.from("lead_statuses").select("*").order("position"),
+  ]);
 
   assertEventsMigrated(error);
-  if (error) throw error;
+  if (error) {
+    // 42703 = עמודה חסרה: 0060 עוד לא רץ. הודעה שאומרת מה לעשות, ולא קריסה.
+    if (error.code === "42703") {
+      throw new Error(
+        "העמודות החדשות של מעקב המתעניינים עוד לא קיימות. יש להריץ את supabase/migrations/0060_event_lead_tracking.sql ב-SQL editor של Supabase."
+      );
+    }
+    throw error;
+  }
+  if (statusesError) throw statusesError;
 
-  const registrations = data ?? [];
+  const rows = data ?? [];
   const left = spotsLeft(event, counts.paid);
+
+  const leads: BoardLead[] = rows
+    .filter((r) => r.stage !== "paid")
+    .map((r) => ({
+      id: r.id,
+      contactId: r.contacts?.id ?? "",
+      name: r.contacts?.full_name || r.contacts?.phone || "ללא שם",
+      phone: r.contacts?.phone ?? null,
+      status: r.lead_status,
+      callbackOn: r.callback_on,
+      callbackTime: r.callback_time,
+      notes: r.notes ?? "",
+      answers: formAnswers(r.answers, event.custom_fields),
+      enteredAt: enteredAt(r.created_at),
+    }));
+
+  // הנרשמים לפי סדר ההרשמה — הראשון שנרשם למעלה, כמו רשימת משתתפים
+  const registrants: BoardRegistrant[] = rows
+    .filter((r) => r.stage === "paid")
+    .reverse()
+    .map((r) => ({
+      id: r.id,
+      contactId: r.contacts?.id ?? "",
+      name: r.contacts?.full_name || r.contacts?.phone || "ללא שם",
+      phone: r.contacts?.phone ?? null,
+      amount: r.amount === null ? "" : String(Number(r.amount)),
+      method: r.payment_method ?? "",
+      notes: r.notes ?? "",
+    }));
 
   return (
     <div className="flex flex-col gap-6">
@@ -95,10 +163,6 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
           <Link href={`/events/${event.id}/edit`} className="btn-secondary">
             עיצוב הדף
           </Link>
-          {/* פותח יצירת מסע עם הטריגר "נרשם כמתעניין לאירוע" מסומן מראש */}
-          <Link href={`/journeys?event=${event.id}`} className="btn-primary">
-            מסע למתעניינים
-          </Link>
         </div>
       </div>
 
@@ -111,164 +175,17 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
         retryAction={retryEventWordPressSyncAction}
       />
 
-      <section className="card flex flex-col gap-5">
-        {/* תפוסה: הקיבולת מחולקת לשלושה פלחים — מי ששילם, מי ששריין ולא
-            שילם, ומה שנשאר. זה המספר שנבדק כמה פעמים ביום לפני אירוע. */}
-        {event.capacity ? (
-          <div>
-            <div className="mb-2 flex items-baseline justify-between text-[11.5px] text-[var(--muted)]">
-              <span>תפוסה</span>
-              <span>
-                <b className="tabular font-semibold text-[var(--foreground)]">{counts.paid}</b> מתוך{" "}
-                {event.capacity}
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <span className="cap-track">
-                <i
-                  style={{
-                    width: `${Math.min(100, (counts.paid / event.capacity) * 100)}%`,
-                    backgroundColor: "var(--primary)",
-                  }}
-                />
-                <i
-                  style={{
-                    width: `${Math.min(Math.max(0, 100 - (counts.paid / event.capacity) * 100), (counts.registered / event.capacity) * 100)}%`,
-                    backgroundColor: "var(--nav-pink)",
-                  }}
-                />
-              </span>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] text-[var(--muted)]">
-              <Legend color="var(--primary)" label={`שילמו ${counts.paid}`} />
-              <Legend color="var(--nav-pink)" label={`שריון זמני ${counts.registered}`} />
-              <Legend
-                color="var(--surface-sunken)"
-                label={`פנוי ${Math.max(0, event.capacity - counts.paid - counts.registered)}`}
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {/* המשפך קורא את אותם שלושה מספרים כירידה ולא כשלושה כרטיסים
-            נפרדים — ההפרש בין השלבים הוא מה שמעניין, לא הערך המוחלט. */}
-        <div className="flex flex-col gap-2.5">
-          <FunnelRow label="מתעניינים" value={counts.interested} max={counts.interested} tone="var(--nav-amber)" />
-          <FunnelRow label="נרשמו" value={counts.registered + counts.paid} max={counts.interested} tone="var(--nav-pink)" />
-          <FunnelRow label="שילמו" value={counts.paid} max={counts.interested} tone="var(--primary)" />
-        </div>
-      </section>
-
-      <EventReminders
+      <EventBoard
         eventId={event.id}
-        reminders={remindersRaw ?? []}
-        templates={(templatesRaw ?? []) as MessageTemplate[]}
+        initialLeads={leads}
+        initialRegistrants={registrants}
+        initialStatuses={(statusesRaw ?? []) as LeadStatus[]}
+        journey={
+          <Suspense fallback={<EventJourneySkeleton />}>
+            <EventJourney eventId={event.id} />
+          </Suspense>
+        }
       />
-
-      {registrations.length === 0 ? (
-        <div className="card text-center text-sm text-[var(--muted)]">
-          עוד אף אחד לא נרשם. הקישור לדף ההרשמה מוכן להעתקה למעלה.
-        </div>
-      ) : (
-        <div className="table-wrap">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-[var(--border)]">
-                <th className="th">שם</th>
-                <th className="th">טלפון</th>
-                <th className="th">אימייל</th>
-                <th className="th">שלב</th>
-                <th className="th">מקור</th>
-                <th className="th">נרשם</th>
-                <th className="th"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {registrations.map((row) => (
-                <tr key={row.id} className="tr-hover border-b border-[var(--border)] last:border-0">
-                  <td className="td font-medium">
-                    {row.contacts ? (
-                      <Link href={`/contacts/${row.contacts.id}`} className="hover:underline">
-                        {row.contacts.full_name ?? "—"}
-                      </Link>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="td" dir="ltr">
-                    {row.contacts?.phone ?? "—"}
-                  </td>
-                  <td className="td" dir="ltr">
-                    {row.contacts?.email ?? "—"}
-                  </td>
-                  <td className="td">
-                    <span
-                      className="rounded-full px-2 py-0.5 text-xs font-semibold"
-                      style={{
-                        backgroundColor: STAGE_TONE[row.stage].bg,
-                        color: STAGE_TONE[row.stage].text,
-                      }}
-                    >
-                      {EVENT_STAGE_LABELS[row.stage]}
-                    </span>
-                  </td>
-                  <td className="td text-[var(--muted)]">{EVENT_SOURCE_LABELS[row.source]}</td>
-                  <td className="td text-[var(--muted)]">
-                    {formatDateTime(new Date(row.created_at), EVENT_TIMEZONE)}
-                  </td>
-                  <td className="td text-end">
-                    {row.stage !== "paid" && (
-                      // הגיבוי לגרואו: כל עוד אין webhook, זו הדרך לסגור את
-                      // המעגל אחרי שרואים תשלום בפועל.
-                      <ActionForm action={markPaidAction}>
-                        <input type="hidden" name="registration_id" value={row.id} />
-                        <input type="hidden" name="event_id" value={event.id} />
-                        <button type="submit" className="btn-ghost whitespace-nowrap">
-                          סימון כשילם
-                        </button>
-                      </ActionForm>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-
-function Legend({ color, label }: { color: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <i aria-hidden className="block size-2 rounded-sm" style={{ backgroundColor: color }} />
-      {label}
-    </span>
-  );
-}
-
-/** שורת משפך. הבסיס הוא תמיד השלב הרחב ביותר, אחרת הפסים לא ניתנים להשוואה. */
-function FunnelRow({
-  label,
-  value,
-  max,
-  tone,
-}: {
-  label: string;
-  value: number;
-  max: number;
-  tone: string;
-}) {
-  const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
-  return (
-    <div className="fn-row">
-      <span className="fn-label">{label}</span>
-      <span className="fn-track">
-        <i style={{ width: `${pct}%`, backgroundColor: tone }} />
-      </span>
-      <span className="fn-value">{value}</span>
     </div>
   );
 }
