@@ -574,12 +574,15 @@ export function DashboardShell({
           </nav>
         </header>
 
-        {/* גאנט התוכן הוא אפליקציה שלמה בתוך iframe, וצריך את כל הרוחב והגובה */}
+        {/* גאנט התוכן הוא אפליקציה שלמה בתוך iframe, וצריך את כל הרוחב והגובה.
+            דף אירוע הוא טבלת עבודה רחבה (מתעניינים) — כל הרוחב, עם שוליים. */}
         <main
           className={
             pathname === "/content" || pathname.startsWith("/content/")
               ? "flex w-full flex-1 flex-col"
-              : "mx-auto w-full max-w-5xl flex-1 px-4 py-7 lg:px-7"
+              : /^\/events\/(?!new$)[^/]+$/.test(pathname)
+                ? "w-full flex-1 px-4 py-7 lg:px-7"
+                : "mx-auto w-full max-w-5xl flex-1 px-4 py-7 lg:px-7"
           }
         >
           {children}
