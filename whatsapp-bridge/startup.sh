@@ -40,6 +40,23 @@ fi
 
 id bridge >/dev/null 2>&1 || useradd -r -m -d /opt/bridge -s /usr/sbin/nologin bridge
 mkdir -p /opt/bridge/app /opt/bridge/auth
+
+# ── שחזור חיבור שנוצר במקום אחר ──
+# וואטסאפ חוסמת *קישור* מכשיר מכתובת של שרת ענן ("Can't link new devices
+# right now"), אבל לא חיבור שכבר קיים. לכן הקישור נעשה מחיבור ביתי, והחיבור
+# עובר לכאן ב-metadata: bridge-auth-1 + bridge-auth-2 = tar.gz של תיקיית
+# auth, ב-base64, מפוצל כי ערך אחד מוגבל ל-256KB. משוחזר פעם אחת לכל תוכן.
+AUTH_B64="$(get attributes/bridge-auth-1 || true)$(get attributes/bridge-auth-2 || true)"
+if [ -n "$AUTH_B64" ]; then
+  AUTH_HASH=$(printf %s "$AUTH_B64" | sha256sum | cut -c1-16)
+  if [ ! -f "/opt/bridge/.auth-restored-$AUTH_HASH" ]; then
+    systemctl stop whatsapp-bridge 2>/dev/null || true
+    rm -rf /opt/bridge/auth
+    printf %s "$AUTH_B64" | base64 -d | tar -xz -C /opt/bridge
+    touch "/opt/bridge/.auth-restored-$AUTH_HASH"
+    echo "auth restored ($AUTH_HASH)"
+  fi
+fi
 get attributes/bridge-js > /opt/bridge/app/bridge.mjs
 get attributes/bridge-package > /opt/bridge/app/package.json
 (cd /opt/bridge/app && npm install --omit=dev --no-audit --no-fund)
