@@ -35,23 +35,30 @@ function configured(): boolean {
   return true;
 }
 
+export type PushReport = { devices: number; sent: number; errors: string[] };
+
 /**
- * שולח לכל המכשירים. לא זורק לעולם — כישלון נרשם ללוג בלבד.
+ * שולח לכל המכשירים. לא זורק לעולם — כישלון נרשם ללוג ומוחזר בדוח, כדי
+ * שהתראת הבדיקה תוכל לומר מה קרה במקום "נשלח" עיוור.
  * מכשיר שהכתובת שלו כבר לא קיימת (404/410: האפליקציה הוסרה, ההרשאה בוטלה)
  * נמחק, כדי שלא ננסה אותו שוב בכל ליד.
  */
-export async function sendPushToTeam(payload: PushPayload): Promise<void> {
+export async function sendPushToTeam(payload: PushPayload): Promise<PushReport> {
+  const report: PushReport = { devices: 0, sent: 0, errors: [] };
   try {
     if (!configured()) {
       console.warn("[push] מפתחות VAPID חסרים — התראה לא נשלחה");
-      return;
+      report.errors.push("מפתחות ההתראות חסרים בשרת");
+      return report;
     }
     const db = supabaseAdmin();
     const { data: subs, error } = await db.from("push_subscriptions").select("endpoint, p256dh, auth");
     if (error) {
       console.error("[push] קריאת המכשירים נכשלה:", error.message);
-      return;
+      report.errors.push(`קריאת המכשירים נכשלה: ${error.message}`);
+      return report;
     }
+    report.devices = subs?.length ?? 0;
     const body = JSON.stringify(payload);
     await Promise.all(
       (subs ?? []).map(async (s) => {
@@ -61,24 +68,29 @@ export async function sendPushToTeam(payload: PushPayload): Promise<void> {
             body,
             { TTL: 60 * 60 * 24, urgency: "high" }
           );
+          report.sent++;
         } catch (err) {
           const status = (err as { statusCode?: number }).statusCode;
           if (status === 404 || status === 410) {
             await db.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+            report.errors.push("מכשיר שכבר לא רשום הוסר");
           } else {
             console.error("[push] שליחה נכשלה:", status, (err as Error).message);
+            report.errors.push(`שליחה נכשלה (${status ?? "?"}): ${(err as Error).message}`);
           }
         }
       })
     );
   } catch (err) {
     console.error("[push] שגיאה:", (err as Error).message);
+    report.errors.push((err as Error).message);
   }
+  return report;
 }
 
 /** ההתראה על מתעניין חדש — אותו נוסח מכל מקור. */
-export function notifyNewLead(name: string, where: string, url: string): Promise<void> {
-  return sendPushToTeam({
+export async function notifyNewLead(name: string, where: string, url: string): Promise<void> {
+  await sendPushToTeam({
     title: "מתעניין חדש",
     body: `${name.trim() || "ללא שם"} · ${where}`,
     url,

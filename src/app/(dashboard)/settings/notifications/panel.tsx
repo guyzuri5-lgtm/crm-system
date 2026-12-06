@@ -99,10 +99,19 @@ export function NotificationsPanel({ publicKey }: { publicKey: string | null }) 
   }
 
   function test() {
-    setMessage(null);
+    setMessage({ text: "עוד 5 שניות נשלחת התראה. צא עכשיו למסך הבית — באייפון היא לא קופצת כשהאפליקציה פתוחה." });
     startTransition(async () => {
-      await sendTestPushAction();
-      setMessage({ text: "נשלחה התראת בדיקה. היא אמורה להופיע תוך כמה שניות." });
+      const r = await sendTestPushAction();
+      if (!r.ok) {
+        setMessage({ text: r.error, error: true });
+      } else if (r.errors.length || r.sent === 0) {
+        setMessage({
+          text: `נשלח ל-${r.sent} מתוך ${r.devices} מכשירים. ${r.errors.join(" · ")}`,
+          error: true,
+        });
+      } else {
+        setMessage({ text: `התראת בדיקה נשלחה ל-${r.sent} ${r.sent === 1 ? "מכשיר" : "מכשירים"}.` });
+      }
     });
   }
 

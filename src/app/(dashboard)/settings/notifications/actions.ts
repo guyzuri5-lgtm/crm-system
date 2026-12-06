@@ -47,9 +47,21 @@ export async function removeSubscriptionAction(endpoint: string): Promise<Action
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
-/** התראת ניסיון לכל המכשירים — כדי לראות שזה עובד בלי לחכות לליד אמיתי. */
-export async function sendTestPushAction(): Promise<ActionResult> {
+/**
+ * התראת ניסיון לכל המכשירים — כדי לראות שזה עובד בלי לחכות לליד אמיתי.
+ *
+ * ממתינה 5 שניות לפני השליחה: באייפון התראה לא קופצת כשהאפליקציה עצמה
+ * פתוחה על המסך, ולכן צריך זמן לצאת למסך הבית. מחזירה מה קרה בפועל.
+ */
+export async function sendTestPushAction(): Promise<
+  { ok: true; devices: number; sent: number; errors: string[] } | { ok: false; error: string }
+> {
   await verifyTeamMember();
-  await sendPushToTeam({ title: "בדיקה מה-CRM", body: "ההתראות עובדות. כך ייראה מתעניין חדש.", url: "/events" });
-  return { ok: true };
+  await new Promise((r) => setTimeout(r, 5000));
+  const report = await sendPushToTeam({
+    title: "בדיקה מה-CRM",
+    body: "ההתראות עובדות. כך ייראה מתעניין חדש.",
+    url: "/events",
+  });
+  return { ok: true, ...report };
 }
