@@ -13,6 +13,7 @@ const TABS = [
   { href: "/settings/fields", label: "שדות" },
   { href: "/settings/sending", label: "בלמי שליחה" },
   { href: "/settings/meta-forms", label: "טפסי מטא" },
+  { href: "/settings/notifications", label: "התראות" },
 ];
 
 export default function SettingsLayout({ children }: { children: React.ReactNode }) {

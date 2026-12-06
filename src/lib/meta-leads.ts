@@ -9,6 +9,7 @@ import { normalizePhone, usableEmail } from "./quiz";
 import { verifyMetaChallenge, verifyMetaSignature } from "./meta-webhook";
 import { getEventById } from "./events";
 import { getCourseById } from "./courses";
+import { notifyNewLead } from "./push";
 import type { MetaFormTarget } from "./supabase/database.types";
 
 /**
@@ -311,7 +312,7 @@ export async function processLeadgenEvent(event: LeadgenEvent): Promise<void> {
   }
 
   // הליד עצמו — תמיד, עם שיוך או בלעדיו. זה הקהל של מסע lead_form.
-  await recordFormLead(db, event.formId, contact.id, event.leadgenId, answers);
+  const isNewLead = await recordFormLead(db, event.formId, contact.id, event.leadgenId, answers);
 
   if (target?.type === "event") {
     await upsertEventRegistration(db, target.id, contact.id, answers);
@@ -347,6 +348,17 @@ export async function processLeadgenEvent(event: LeadgenEvent): Promise<void> {
   // שהוא עדיין מול המסך. after() ולא await — מטא מצפה ל-200 מהיר, וחזרה על
   // webhook שלא נענה בזמן הייתה יוצרת ליד כפול.
   after(() => kickoffJourneysForContact(contact.id));
+
+  // התראה לטלפון. "חדש" לפי meta_form_leads: אותו אדם שממלא שוב את אותו טופס
+  // (או מטא ששולחת את ה-webhook פעמיים) לא מקפיץ התראה שנייה.
+  if (isNewLead) {
+    const url = target
+      ? target.type === "event"
+        ? `/events/${target.id}`
+        : `/courses/${target.id}`
+      : `/contacts/${contact.id}`;
+    after(() => notifyNewLead(registrant.fullName, `${target?.name ?? formLabel} · ממטא`, url));
+  }
 }
 
 /**
@@ -383,6 +395,9 @@ async function registerLeadForm(db: Db, formId: string): Promise<{ name: string 
  *
  * ignoreDuplicates: מילוי חוזר של אותו טופס בידי אותו אדם אינו ליד חדש, ו-
  * created_at חייב להישאר של הפעם הראשונה — אחרת המסע היה מתחיל אצלו מחדש.
+ *
+ * מחזירה true אם השורה נוצרה עכשיו: ignoreDuplicates מחזיר מערך ריק כשהיא
+ * כבר הייתה.
  */
 async function recordFormLead(
   db: Db,
@@ -390,14 +405,19 @@ async function recordFormLead(
   contactId: string,
   leadgenId: string | null,
   answers: Record<string, string>
-): Promise<void> {
-  const { error } = await db
+): Promise<boolean> {
+  const { data, error } = await db
     .from("meta_form_leads")
     .upsert(
       { form_id: formId, contact_id: contactId, leadgen_id: leadgenId, answers },
       { onConflict: "form_id,contact_id", ignoreDuplicates: true }
-    );
-  if (error && error.code !== "23505") throw new Error(error.message);
+    )
+    .select("form_id");
+  if (error) {
+    if (error.code === "23505") return false;
+    throw new Error(error.message);
+  }
+  return (data?.length ?? 0) > 0;
 }
 
 type Db = ReturnType<typeof supabaseAdmin>;

@@ -8,6 +8,7 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { countStages, getActiveEventBySlug, spotsLeft } from "@/lib/events";
 import { findOrCreateContact, strongerStage } from "@/lib/registration";
 import { kickoffJourneysForContact } from "@/lib/journey-engine";
+import { notifyNewLead } from "@/lib/push";
 import type { EventStage } from "@/lib/supabase/database.types";
 import type { RegisterState } from "@/components/registration-page";
 
@@ -143,6 +144,12 @@ async function register(
   // after() ולא await: הנרשם כבר מקבל את תשובת הטופס, והשליחה קורית אחריה.
   // ר' ההסבר המלא ב-kickoffJourneysForContact.
   after(() => kickoffJourneysForContact(contact.id));
+
+  // התראה לטלפון — רק על מי שחדש באירוע הזה. מילוי חוזר של אותו אדם אינו
+  // מתעניין חדש, וגם לא מרוץ של שליחה כפולה (writeError = 23505).
+  if (!existing && !writeError) {
+    after(() => notifyNewLead(parsed.data.full_name, `${event.name} · מהאתר`, `/events/${event.id}`));
+  }
 
   // אירוע מלא לא נשלח לתשלום גם אם יש לינק גרואו — הוא ברשימת המתנה, לא נרשם.
   return { growLink: isFull ? null : event.grow_link, slug: event.slug };

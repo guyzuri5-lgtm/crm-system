@@ -1205,6 +1205,25 @@ export type Database = {
        */
       // ── נוספה ב-0060_event_lead_tracking.sql ───────────────────────────
       /** סטטוסי ההתקשרות עם מתעניינים. fixed = הקוד נשען עליו. */
+      push_subscriptions: {
+        Row: {
+          endpoint: string;
+          user_id: string;
+          p256dh: string;
+          auth: string;
+          user_agent: string | null;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["push_subscriptions"]["Row"]> & {
+          endpoint: string;
+          user_id: string;
+          p256dh: string;
+          auth: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["push_subscriptions"]["Row"]>;
+        Relationships: Relationships;
+      };
+
       lead_statuses: {
         Row: {
           label: string;
