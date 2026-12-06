@@ -5,6 +5,7 @@ import { z } from "zod";
 import { verifyTeamMember } from "@/lib/dal";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { uploadPublicImage } from "@/lib/media";
+import { createYoutubePlayThumb } from "@/lib/youtube-thumb";
 import { renderNewsletterHtml } from "@/lib/newsletter";
 import { sendEmail } from "@/lib/email";
 import { clockToMinutes, parseDateKey, zonedTimeToUtc } from "@/lib/booking/timezone";
@@ -28,6 +29,8 @@ const blockSchema = z.discriminatedUnion("type", [
     // בדיוק 11 תווים — הפורמט של יוטיוב. חילוץ מקישור נעשה בעורך.
     videoId: z.string().regex(/^[\w-]{11}$/),
     caption: z.string(),
+    title: z.string().optional(),
+    thumbUrl: z.string().url().optional(),
   }),
   z.object({
     type: z.literal("button"),
@@ -225,6 +228,20 @@ export async function uploadNewsletterImageAction(formData: FormData): Promise<U
 
   try {
     return { ok: true, url: await uploadPublicImage(file, "newsletter") };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * תמונת הסרטון עם כפתור "פליי", מהרגע שהעורך זיהה סרטון בקישור.
+ * נכשלת? המייל עדיין ייצא, עם תמונת יוטיוב הרגילה — ולכן השגיאה מוחזרת
+ * ולא נזרקת.
+ */
+export async function makeYoutubeThumbAction(videoId: string): Promise<UploadResult> {
+  await verifyTeamMember();
+  try {
+    return { ok: true, url: await createYoutubePlayThumb(videoId) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

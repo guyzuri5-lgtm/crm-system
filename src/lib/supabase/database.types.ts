@@ -170,7 +170,18 @@ export type NewsletterBlock =
   | { type: "text"; html: string }
   | { type: "image"; url: string; alt: string }
   /** רק המזהה, לא הכתובת המלאה — במייל אין iframe, ולכן נשלחת תמונה שמקושרת ליוטיוב. */
-  | { type: "youtube"; videoId: string; caption: string }
+  | {
+      type: "youtube";
+      videoId: string;
+      caption: string;
+      /** כותרת שמופיעה מעל הסרטון במייל, כדי שיהיה ברור במה מדובר. לא חובה. */
+      title?: string;
+      /**
+       * תמונת הסרטון עם כפתור "פליי" צרוב בה (src/lib/youtube-thumb.ts).
+       * חסרה בניוזלטרים ישנים — ואז נשלחת תמונת יוטיוב הרגילה.
+       */
+      thumbUrl?: string;
+    }
   /**
    * כפתור: טקסט וכתובת.
    *

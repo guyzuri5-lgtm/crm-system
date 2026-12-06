@@ -10,6 +10,7 @@ import { youtubeIdFrom } from "@/lib/youtube";
 import type { NewsletterBlock } from "@/lib/supabase/database.types";
 import {
   createNewsletterAction,
+  makeYoutubeThumbAction,
   sendDraftToSelfAction,
   uploadNewsletterImageAction,
 } from "./actions";
@@ -91,6 +92,9 @@ export function NewsletterEditor({
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [notice, setNotice] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  /** סרטונים שהתמונה שלהם (עם כפתור הפליי) עוד נבנית בשרת. */
+  const [thumbsPending, setThumbsPending] = useState<string[]>([]);
+  const busy = pending || thumbsPending.length > 0;
 
   // רשימה ריקה = כל אנשי הקשר. הסטטוסים זרים זה לזה, ולכן סכום הספירות הוא
   // מספר הנמענים בפועל.
@@ -125,6 +129,41 @@ export function NewsletterEditor({
       [next[index], next[target]] = [next[target], next[index]];
       return next;
     });
+  }
+
+  /**
+   * קישור חדש לסרטון: המזהה נשמר מיד, והתמונה עם כפתור הפליי נבנית ברקע.
+   * התשובה נכתבת רק לבלוק שעדיין מחזיק את אותו סרטון — אם בינתיים הודבק
+   * קישור אחר, התמונה הישנה לא דורסת אותו.
+   *
+   * שגיאת רשת נבלעת ולא משאירה את כפתורי השליחה נעולים לתמיד: בלי התמונה
+   * המייל יוצא עם תמונת יוטיוב הרגילה, וזה עדיף על מייל שלא יוצא.
+   */
+  function setVideo(index: number, videoId: string) {
+    patchBlock(index, { videoId, thumbUrl: undefined });
+    if (!videoId) return;
+
+    setThumbsPending((current) => [...current, videoId]);
+    void Promise.resolve()
+      .then(() => makeYoutubeThumbAction(videoId))
+      .catch((err: unknown) => ({
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      }))
+      .then((result) => {
+        setThumbsPending((current) => current.filter((id) => id !== videoId));
+        if (!result.ok) {
+          setNotice({ tone: "bad", text: `תמונת הסרטון: ${result.error}` });
+          return;
+        }
+        setBlocks((current) =>
+          current.map((block) =>
+            block.type === "youtube" && block.videoId === videoId && !block.thumbUrl
+              ? { ...block, thumbUrl: result.url }
+              : block
+          )
+        );
+      });
   }
 
   function uploadImage(index: number, file: File) {
@@ -398,6 +437,15 @@ export function NewsletterEditor({
             {block.type === "youtube" && (
               <div className="flex flex-col gap-2">
                 <label className="field-label">
+                  כותרת מעל הסרטון
+                  <input
+                    className="input"
+                    value={block.title ?? ""}
+                    onChange={(event) => patchBlock(index, { title: event.target.value })}
+                    placeholder="למשל: 3 דקות של נשימה לפני השינה"
+                  />
+                </label>
+                <label className="field-label">
                   קישור לסרטון
                   <input
                     className="input"
@@ -406,20 +454,26 @@ export function NewsletterEditor({
                       block.videoId ? `https://www.youtube.com/watch?v=${block.videoId}` : ""
                     }
                     placeholder="https://www.youtube.com/watch?v=..."
-                    onChange={(event) =>
-                      patchBlock(index, { videoId: youtubeIdFrom(event.target.value) ?? "" })
-                    }
+                    onChange={(event) => {
+                      const id = youtubeIdFrom(event.target.value) ?? "";
+                      if (id !== block.videoId) setVideo(index, id);
+                    }}
                   />
                 </label>
                 {block.videoId ? (
-                  <Image
-                    src={`https://img.youtube.com/vi/${block.videoId}/hqdefault.jpg`}
-                    alt="תצוגה מקדימה של הסרטון"
-                    width={480}
-                    height={360}
-                    className="rounded-lg"
-                    style={{ width: "100%", maxWidth: 320, height: "auto" }}
-                  />
+                  <>
+                    <Image
+                      src={block.thumbUrl ?? `https://img.youtube.com/vi/${block.videoId}/hqdefault.jpg`}
+                      alt="תצוגה מקדימה של הסרטון"
+                      width={544}
+                      height={306}
+                      className="rounded-lg"
+                      style={{ width: "100%", maxWidth: 320, height: "auto" }}
+                    />
+                    {thumbsPending.includes(block.videoId) && (
+                      <p className="text-xs text-[var(--subtle)]">מכין את התמונה עם כפתור הפליי…</p>
+                    )}
+                  </>
                 ) : (
                   <p className="text-xs text-[var(--danger)]">
                     עוד לא זוהה סרטון בקישור הזה.
@@ -503,13 +557,13 @@ export function NewsletterEditor({
 
         <div className="flex flex-wrap items-center gap-2">
           {!scheduling && (
-            <button type="button" className="btn-primary" disabled={pending} onClick={submit}>
+            <button type="button" className="btn-primary" disabled={busy} onClick={submit}>
               שלח עכשיו ל-{audienceCount} נמענים
             </button>
           )}
           {scheduling ? (
             <>
-              <button type="button" className="btn-primary" disabled={pending} onClick={submit}>
+              <button type="button" className="btn-primary" disabled={busy} onClick={submit}>
                 תזמן ל-{audienceCount} נמענים
               </button>
               <button
@@ -531,7 +585,7 @@ export function NewsletterEditor({
               תזמן למועד אחר
             </button>
           )}
-          <button type="button" className="btn-ghost" disabled={pending} onClick={sendToSelf}>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={sendToSelf}>
             שלח טיוטה לעצמי
           </button>
         </div>

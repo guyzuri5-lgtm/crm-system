@@ -104,10 +104,13 @@ function BlockView({ block }: { block: NewsletterBlock }) {
     case "youtube":
       return block.videoId ? (
         <figure className="mb-4 last:mb-0">
-          {/* eslint-disable-next-line @next/next/no-img-element -- תמונת התצוגה של יוטיוב, בדיוק כמו במייל עצמו */}
+          {block.title?.trim() && (
+            <div className="mb-2.5 text-[17px] font-bold leading-normal">{block.title.trim()}</div>
+          )}
+          {/* eslint-disable-next-line @next/next/no-img-element -- תמונת התצוגה של הסרטון, בדיוק כמו במייל עצמו */}
           <img
-            src={`https://img.youtube.com/vi/${block.videoId}/hqdefault.jpg`}
-            alt={block.caption || "צפייה בסרטון"}
+            src={block.thumbUrl ?? `https://img.youtube.com/vi/${block.videoId}/hqdefault.jpg`}
+            alt={block.title || block.caption || "צפייה בסרטון"}
             className="block w-full rounded-xl"
           />
           {block.caption && (

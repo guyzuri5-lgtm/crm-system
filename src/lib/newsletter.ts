@@ -288,10 +288,22 @@ function renderBlock(block: NewsletterBlock, contact: Contact): string {
     case "youtube": {
       // אין iframe במיילים — אף לקוח דואר לא מריץ אותו. תמונת התצוגה
       // המקדימה של יוטיוב, עטופה בקישור לסרטון, היא מה שכולם עושים.
+      //
+      // הכפתור "פליי" צרוב בתמונה עצמה (thumbUrl), כי אי אפשר להניח אלמנט
+      // מעל תמונה במייל באופן שעובד בכל תוכנות הדואר. ניוזלטר ישן בלי
+      // thumbUrl נשלח עם התמונה הרגילה, כמו קודם.
+      const watchUrl = `https://www.youtube.com/watch?v=${escapeHtml(block.videoId)}`;
+      const src = block.thumbUrl
+        ? escapeHtml(block.thumbUrl)
+        : `https://img.youtube.com/vi/${escapeHtml(block.videoId)}/hqdefault.jpg`;
+      const title = block.title?.trim()
+        ? `<div style="margin:0 0 10px;font-size:18px;line-height:1.5;font-weight:700;color:#1c1a17;">${escapeHtml(block.title.trim())}</div>`
+        : "";
       const caption = block.caption
         ? `<div style="margin:8px 0 0;font-size:14px;line-height:1.6;color:#6b6459;">${escapeHtml(block.caption)}</div>`
         : "";
-      return `<div style="margin:0 0 20px;"><a href="https://www.youtube.com/watch?v=${escapeHtml(block.videoId)}" target="_blank" rel="noopener"><img src="https://img.youtube.com/vi/${escapeHtml(block.videoId)}/hqdefault.jpg" alt="${escapeHtml(block.caption) || "צפייה בסרטון"}" width="${CONTENT_WIDTH}" style="display:block;width:100%;max-width:${CONTENT_WIDTH}px;height:auto;border-radius:12px;" /></a>${caption}</div>`;
+      const alt = escapeHtml(block.title?.trim() || block.caption) || "צפייה בסרטון";
+      return `<div style="margin:0 0 20px;">${title}<a href="${watchUrl}" target="_blank" rel="noopener"><img src="${src}" alt="${alt}" width="${CONTENT_WIDTH}" style="display:block;width:100%;max-width:${CONTENT_WIDTH}px;height:auto;border-radius:12px;" /></a>${caption}</div>`;
     }
     case "button": {
       // ── טבלה סביב קישור, ולא <button> ולא <div> ──
