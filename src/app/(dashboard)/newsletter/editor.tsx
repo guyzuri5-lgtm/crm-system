@@ -30,6 +30,16 @@ export interface StatusOption {
   count: number;
 }
 
+/**
+ * אירוע שאפשר להחריג. members = [מזהה, סטטוס] של מי מהקהל הכשיר שהשאיר לו
+ * פרטים — מזהים ולא מספר, כי מי שבשני אירועים מוחרג פעם אחת.
+ */
+export interface EventOption {
+  id: string;
+  label: string;
+  members: [string, string][];
+}
+
 /** בלוק חדש לפי סוג, עם הערכים הריקים שלו. */
 function emptyBlock(type: NewsletterBlock["type"]): NewsletterBlock {
   if (type === "text") return { type: "text", html: "" };
@@ -51,13 +61,20 @@ const PLACEHOLDERS = ["{{first_name}}", "{{full_name}}", "{{email}}", "{{phone}}
 export function NewsletterEditor({
   allCount,
   statusOptions,
+  eventOptions,
   initial,
   from,
 }: {
   allCount: number;
   statusOptions: StatusOption[];
+  eventOptions: EventOption[];
   /** תוכן פותח, כשמגיעים לכאן מ"שכפל" בהיסטוריה. */
-  initial?: { subject: string; blocks: NewsletterBlock[]; statuses: string[] };
+  initial?: {
+    subject: string;
+    blocks: NewsletterBlock[];
+    statuses: string[];
+    excludeEventIds: string[];
+  };
   /** כתובת השולח, לשורת ה-from בתצוגה המקדימה. ציבורית ממילא. */
   from?: string;
 }) {
@@ -69,6 +86,7 @@ export function NewsletterEditor({
     initial?.blocks.length ? initial.blocks : [emptyBlock("text")]
   );
   const [selected, setSelected] = useState<string[]>(initial?.statuses ?? []);
+  const [excluded, setExcluded] = useState<string[]>(initial?.excludeEventIds ?? []);
   const [scheduling, setScheduling] = useState(false);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -76,9 +94,22 @@ export function NewsletterEditor({
 
   // רשימה ריקה = כל אנשי הקשר. הסטטוסים זרים זה לזה, ולכן סכום הספירות הוא
   // מספר הנמענים בפועל.
-  const audienceCount = selected.length
+  const baseCount = selected.length
     ? statusOptions.filter((s) => selected.includes(s.name)).reduce((sum, s) => sum + s.count, 0)
     : allCount;
+
+  /** מי מהאירוע נמצא בקהל שנבחר כרגע — רק הם באמת יורדים. */
+  function inAudience(event: EventOption): string[] {
+    return event.members
+      .filter(([, status]) => selected.length === 0 || selected.includes(status))
+      .map(([id]) => id);
+  }
+
+  // איחוד ולא סכום: מי שהתעניין בשני אירועים שהוחרגו יורד פעם אחת.
+  const excludedIds = new Set(
+    eventOptions.filter((event) => excluded.includes(event.id)).flatMap(inAudience)
+  );
+  const audienceCount = baseCount - excludedIds.size;
 
   function patchBlock(index: number, patch: Partial<NewsletterBlock>) {
     setBlocks((current) =>
@@ -112,6 +143,7 @@ export function NewsletterEditor({
       subject,
       blocks,
       statuses: selected,
+      excludeEventIds: excluded,
       date: scheduling ? date : undefined,
       time: scheduling ? time : undefined,
     };
@@ -132,7 +164,7 @@ export function NewsletterEditor({
       const result = await sendDraftToSelfAction(draft());
       setNotice(
         result.ok
-          ? { tone: "ok", text: "הטיוטה נשלחה אליך. בדקי את התיבה." }
+          ? { tone: "ok", text: "הטיוטה נשלחה אליך. בדוק את התיבה." }
           : { tone: "bad", text: result.error }
       );
     });
@@ -204,6 +236,38 @@ export function NewsletterEditor({
           <p className="mt-1.5 text-[11.5px] text-[var(--subtle)]">
             הספירות כוללות רק מי שיש לו כתובת מייל ולא הוסר מרשימת התפוצה.
           </p>
+
+          {/*
+            החרגה לפי אירוע: מייל שמזמין לאירוע לא צריך להגיע למי שכבר
+            השאיר בו פרטים. המספר ליד כל אירוע הוא כמה יורדים מהקהל שנבחר
+            למעלה — לא כמה רשומים לאירוע בסך הכל.
+          */}
+          {eventOptions.length > 0 && (
+            <div className="mt-3 flex flex-col gap-1.5 border-t border-[var(--border)] pt-3">
+              <span className="text-[12px] font-semibold text-[var(--muted)]">
+                לא לשלוח למי שכבר השאיר פרטים לאירוע
+              </span>
+              {eventOptions.map((event) => (
+                <AudienceRow
+                  key={event.id}
+                  label={event.label}
+                  count={inAudience(event).length}
+                  minus
+                  on={excluded.includes(event.id)}
+                  onToggle={() =>
+                    setExcluded((current) =>
+                      current.includes(event.id)
+                        ? current.filter((id) => id !== event.id)
+                        : [...current, event.id]
+                    )
+                  }
+                />
+              ))}
+              <p className="mt-1 text-[11.5px] text-[var(--subtle)]">
+                מוחרגים כל מי שבאירוע: מתעניינים, נרשמים ומי ששילם.
+              </p>
+            </div>
+          )}
         </div>
       </section>
 
@@ -530,11 +594,14 @@ export function NewsletterEditor({
 function AudienceRow({
   label,
   count,
+  minus = false,
   on,
   onToggle,
 }: {
   label: string;
   count: number;
+  /** שורת החרגה: המספר הוא כמה יורדים, ולכן מוצג עם מינוס. */
+  minus?: boolean;
   on: boolean;
   onToggle: () => void;
 }) {
@@ -572,8 +639,12 @@ function AudienceRow({
       <b className={`min-w-0 flex-1 truncate ${on ? "font-semibold text-[var(--primary)]" : "font-medium"}`}>
         {label}
       </b>
-      <span className={`data text-[11.5px] ${on ? "text-[var(--primary)]" : "text-[var(--subtle)]"}`}>
-        {count}
+      {/* dir=ltr: בלעדיו, בשורה בעברית המינוס קופץ לצד השני ונקרא "2−". */}
+      <span
+        dir="ltr"
+        className={`data text-[11.5px] ${on ? "text-[var(--primary)]" : "text-[var(--subtle)]"}`}
+      >
+        {minus ? `−${count}` : count}
       </span>
     </button>
   );

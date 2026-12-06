@@ -183,8 +183,17 @@ export type NewsletterBlock =
 export const NEWSLETTER_BLOCK_TYPES = ["text", "image", "youtube", "button"] as const;
 export type NewsletterBlockType = (typeof NEWSLETTER_BLOCK_TYPES)[number];
 
-/** מי מקבל. statuses = רק אנשי קשר שנמצאים כרגע באחד מהסטטוסים האלה. */
-export type NewsletterAudience = { type: "all" } | { type: "statuses"; statuses: string[] };
+/**
+ * מי מקבל. statuses = רק אנשי קשר שנמצאים כרגע באחד מהסטטוסים האלה.
+ *
+ * excludeEvents — מי שהשאיר פרטים לאחד האירועים האלה (בכל שלב: מתעניין,
+ * נרשם או שילם) לא מקבל, גם אם הוא בקהל. השם נשמר לצד המזהה כתמונת מצב,
+ * כדי שההיסטוריה תדע להציג "בלי ריטריט אפריל" גם אחרי שהאירוע נמחק.
+ * לא חובה: ניוזלטרים מלפני השדה הזה פשוט לא החריגו כלום.
+ */
+export type NewsletterAudience = ({ type: "all" } | { type: "statuses"; statuses: string[] }) & {
+  excludeEvents?: { id: string; name: string }[];
+};
 
 // ── נוספו ב-0024_events.sql ─────────────────────────────────────────────
 

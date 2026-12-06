@@ -8,7 +8,12 @@ import { uploadPublicImage } from "@/lib/media";
 import { renderNewsletterHtml } from "@/lib/newsletter";
 import { sendEmail } from "@/lib/email";
 import { clockToMinutes, parseDateKey, zonedTimeToUtc } from "@/lib/booking/timezone";
-import type { Contact, Newsletter, NewsletterBlock } from "@/lib/supabase/database.types";
+import type {
+  Contact,
+  Newsletter,
+  NewsletterAudience,
+  NewsletterBlock,
+} from "@/lib/supabase/database.types";
 
 const TIMEZONE = "Asia/Jerusalem";
 
@@ -44,15 +49,31 @@ const draftSchema = z.object({
   subject: z.string().trim().min(1, "חסרה כותרת למייל"),
   blocks: z.array(blockSchema).min(1, "הניוזלטר ריק — צריך לפחות בלוק תוכן אחד"),
   statuses: z.array(z.string()),
+  /** אירועים שמי שהשאיר להם פרטים לא יקבל את המייל. */
+  excludeEventIds: z.array(z.string().uuid()).default([]),
   /** ריק = לשלוח עכשיו (כלומר בריצת הקרון הקרובה) */
   date: z.string().optional(),
   time: z.string().optional(),
 });
 
-export type NewsletterDraft = z.infer<typeof draftSchema>;
+export type NewsletterDraft = z.input<typeof draftSchema>;
 
-function audienceOf(statuses: string[]) {
-  return statuses.length ? { type: "statuses" as const, statuses } : { type: "all" as const };
+/**
+ * הקהל כפי שהוא נשמר. שמות האירועים נקראים מהמסד ולא מהדפדפן — הם מה
+ * שיוצג בהיסטוריה, ואין סיבה לסמוך על מה שהטופס שלח.
+ */
+async function audienceOf(statuses: string[], excludeEventIds: string[]): Promise<NewsletterAudience> {
+  const base: NewsletterAudience = statuses.length
+    ? { type: "statuses", statuses }
+    : { type: "all" };
+  if (!excludeEventIds.length) return base;
+
+  const { data, error } = await supabaseAdmin()
+    .from("events")
+    .select("id, name")
+    .in("id", excludeEventIds);
+  if (error) throw error;
+  return { ...base, excludeEvents: (data ?? []).map((event) => ({ id: event.id, name: event.name })) };
 }
 
 /**
@@ -91,12 +112,19 @@ export async function createNewsletterAction(input: NewsletterDraft): Promise<Ne
   const when = scheduledAt(parsed.data.date, parsed.data.time);
   if ("error" in when) return { ok: false, error: when.error };
 
+  let audience: NewsletterAudience;
+  try {
+    audience = await audienceOf(parsed.data.statuses, parsed.data.excludeEventIds);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
   const { data, error } = await supabaseAdmin()
     .from("newsletters")
     .insert({
       subject: parsed.data.subject,
       blocks: parsed.data.blocks as NewsletterBlock[],
-      audience: audienceOf(parsed.data.statuses),
+      audience,
       status: "scheduled",
       scheduled_at: when.toISOString(),
     })
@@ -167,7 +195,8 @@ export async function sendDraftToSelfAction(input: NewsletterDraft): Promise<New
     id: "00000000-0000-0000-0000-000000000000",
     subject: parsed.data.subject,
     blocks: parsed.data.blocks as NewsletterBlock[],
-    audience: audienceOf(parsed.data.statuses),
+    // הטיוטה לעצמך לא נשלחת לקהל, ולכן אין טעם לשאול את המסד מה הוחרג.
+    audience: { type: "all" },
     status: "draft",
     scheduled_at: null,
     sent_count: 0,

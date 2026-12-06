@@ -15,6 +15,11 @@ import type {
 
 // ── הקהל ──────────────────────────────────────────────────────────────────
 
+/** שורות ב-PostgREST נחתכות ב-1000 בכל שאילתה. מעבר לזה — דף אחרי דף. */
+const PAGE = 1000;
+
+type AudienceRow = { id: string; status: string };
+
 /**
  * מה שמגדיר "מי מקבל", במקום אחד: גם הספירות שבעורך וגם תמונת המצב שנוצרת
  * בתחילת השליחה עוברות דרך כאן. שתי גרסאות של התנאי הזה היו נפרדות ביום
@@ -22,58 +27,141 @@ import type {
  *
  * מי שאין לו אימייל ומי שהוסר מהתפוצה אינם בקהל — בשום מצב, גם לא כשנבחר
  * "כל אנשי הקשר".
+ *
+ * ── למה דף אחרי דף ──
+ * קודם זו הייתה שאילתה אחת, ו-PostgREST מחזיר ממנה 1000 שורות לכל היותר.
+ * באלף ואחד אנשי קשר הנמען האחרון פשוט לא היה נכנס לשליחה — בלי שגיאה.
  */
-function audienceQuery(audience: NewsletterAudience, select: string) {
-  const query = supabaseAdmin()
-    .from("contacts")
-    .select(select, { count: "exact" })
-    .not("email", "is", null)
-    .neq("email", "")
-    .is("unsubscribed_at", null);
+async function baseAudience(audience: NewsletterAudience): Promise<AudienceRow[]> {
+  const rows: AudienceRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let query = supabaseAdmin()
+      .from("contacts")
+      .select("id, status")
+      .not("email", "is", null)
+      .neq("email", "")
+      .is("unsubscribed_at", null);
+    if (audience.type === "statuses") query = query.in("status", audience.statuses);
 
-  return audience.type === "statuses" ? query.in("status", audience.statuses) : query;
+    const { data, error } = await query.order("id").range(from, from + PAGE - 1);
+    if (error) throw error;
+    rows.push(...((data ?? []) as AudienceRow[]));
+    if (!data || data.length < PAGE) return rows;
+  }
+}
+
+/** כל אנשי הקשר שהשאירו פרטים לאחד האירועים, בכל שלב. */
+async function eventContactIds(eventIds: string[]): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (!eventIds.length) return ids;
+
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabaseAdmin()
+      .from("event_registrations")
+      .select("contact_id")
+      .in("event_id", eventIds)
+      .order("id")
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    for (const row of data ?? []) ids.add(row.contact_id);
+    if (!data || data.length < PAGE) return ids;
+  }
+}
+
+/** הקהל אחרי ההחרגות. כל מי שצריך לדעת "מי מקבל" עובר דרך כאן. */
+async function audienceRows(audience: NewsletterAudience): Promise<AudienceRow[]> {
+  const excludeIds = (audience.excludeEvents ?? []).map((event) => event.id);
+  const [rows, excluded] = await Promise.all([baseAudience(audience), eventContactIds(excludeIds)]);
+  return excluded.size ? rows.filter((row) => !excluded.has(row.id)) : rows;
 }
 
 export async function countAudience(audience: NewsletterAudience): Promise<number> {
-  const { count, error } = await audienceQuery(audience, "id").limit(0);
-  if (error) throw error;
-  return count ?? 0;
-}
-
-/**
- * כל הספירות של עורך הניוזלטר בשאילתה אחת.
- *
- * קודם העורך קרא ל-countAudience פעם אחת לכל סטטוס ועוד פעם ל"כולם" — שבע
- * נסיעות לשרת בשביל שבעה מספרים, וכולן רק אחרי שרשימת הסטטוסים כבר חזרה.
- * כאן נשלפת עמודת הסטטוס של הקהל הכשיר פעם אחת, והספירה נעשית בזיכרון.
- * זה אותו דפוס בדיוק שמשמש את רשימות האירועים והקורסים.
- *
- * התנאי מגיע מ-audienceQuery ולא משוכפל כאן, ולכן "מי בקהל" נשאר הגדרה
- * אחת: מי שיש לו מייל והוא לא הוסר.
- */
-export async function countAudienceByStatus(): Promise<{
-  all: number;
-  byStatus: Map<string, number>;
-}> {
-  const { data, error } = await audienceQuery({ type: "all" }, "status");
-  if (error) throw error;
-
-  const rows = (data ?? []) as unknown as { status: string }[];
-  const byStatus = new Map<string, number>();
-  for (const row of rows) byStatus.set(row.status, (byStatus.get(row.status) ?? 0) + 1);
-  return { all: rows.length, byStatus };
+  return (await audienceRows(audience)).length;
 }
 
 export async function listAudienceContactIds(audience: NewsletterAudience): Promise<string[]> {
-  const { data, error } = await audienceQuery(audience, "id");
-  if (error) throw error;
-  return ((data ?? []) as unknown as { id: string }[]).map((row) => row.id);
+  return (await audienceRows(audience)).map((row) => row.id);
 }
 
-/** "כל אנשי הקשר" או רשימת הסטטוסים, לתצוגה במסכי הניהול. */
+/** אירוע שאפשר להחריג, ומי מהקהל הכשיר נמצא בו. */
+export interface ExcludableEvent {
+  id: string;
+  name: string;
+  starts_at: string;
+  /** אנשי הקשר מהקהל הכשיר שהשאירו פרטים לאירוע, עם הסטטוס שלהם. */
+  members: AudienceRow[];
+}
+
+/**
+ * כל מה שהעורך צריך כדי לספור בעצמו, בגל אחד: הקהל הכשיר לפי סטטוס, ולכל
+ * אירוע — מי מהקהל הזה נמצא בו.
+ *
+ * הספירה נעשית בדפדפן ולא בשרת, כי היא משתנה עם כל סימון. רשימת החברים
+ * לכל אירוע (ולא רק מספר) נחוצה כי שני אירועים חופפים: מי שהתעניין בשניהם
+ * יורד פעם אחת, וסכום של שני מספרים היה מוריד אותו פעמיים.
+ *
+ * התנאי מגיע מ-baseAudience ולא משוכפל כאן, ולכן "מי בקהל" נשאר הגדרה
+ * אחת: מי שיש לו מייל והוא לא הוסר.
+ */
+export async function audienceOverview(): Promise<{
+  all: number;
+  byStatus: Map<string, number>;
+  events: ExcludableEvent[];
+}> {
+  const db = supabaseAdmin();
+  const [rows, eventsResult, registrations] = await Promise.all([
+    baseAudience({ type: "all" }),
+    db.from("events").select("id, name, starts_at").order("starts_at", { ascending: false }),
+    (async () => {
+      const all: { event_id: string; contact_id: string }[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await db
+          .from("event_registrations")
+          .select("event_id, contact_id")
+          .order("id")
+          .range(from, from + PAGE - 1);
+        if (error) throw error;
+        all.push(...(data ?? []));
+        if (!data || data.length < PAGE) return all;
+      }
+    })(),
+  ]);
+  if (eventsResult.error) throw eventsResult.error;
+
+  const byStatus = new Map<string, number>();
+  const byId = new Map<string, AudienceRow>();
+  for (const row of rows) {
+    byStatus.set(row.status, (byStatus.get(row.status) ?? 0) + 1);
+    byId.set(row.id, row);
+  }
+
+  const membersByEvent = new Map<string, AudienceRow[]>();
+  for (const registration of registrations) {
+    const contact = byId.get(registration.contact_id);
+    if (!contact) continue;
+    const list = membersByEvent.get(registration.event_id) ?? [];
+    list.push(contact);
+    membersByEvent.set(registration.event_id, list);
+  }
+
+  const events = (eventsResult.data ?? [])
+    .map((event) => ({ ...event, members: membersByEvent.get(event.id) ?? [] }))
+    // אירוע שאף אחד מהקהל לא נמצא בו — אין מה להחריג.
+    .filter((event) => event.members.length > 0);
+
+  return { all: rows.length, byStatus, events };
+}
+
+/** "כל אנשי הקשר" או רשימת הסטטוסים, ומה הוחרג — לתצוגה במסכי הניהול. */
 export function audienceLabel(audience: NewsletterAudience): string {
-  if (audience.type === "all") return "כל אנשי הקשר";
-  return audience.statuses.map((name) => name.replaceAll("_", " ")).join(" · ");
+  const base =
+    audience.type === "all"
+      ? "כל אנשי הקשר"
+      : audience.statuses.map((name) => name.replaceAll("_", " ")).join(" · ");
+  const excluded = audience.excludeEvents ?? [];
+  return excluded.length
+    ? `${base} · בלי מי שבאירוע: ${excluded.map((event) => event.name).join(", ")}`
+    : base;
 }
 
 // ── קישור ההסרה ───────────────────────────────────────────────────────────
