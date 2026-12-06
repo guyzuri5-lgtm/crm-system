@@ -26,6 +26,12 @@ const registrationSchema = z.object({
 });
 
 /**
+ * הטקסט הראשון בעמודת "מידע" אצל המתעניינים, למי שהגיע מטופס באתר. זה טקסט
+ * חופשי רגיל — גיא עורך אותו מהטבלה כמו כל מידע אחר.
+ */
+const WEBSITE_LEAD_NOTE = "השאיר פרטים באתר";
+
+/**
  * ההרשמה עצמה, בלי להחליט מה קורה אחריה.
  *
  * ההפרדה הזו קיימת בגלל ההטמעה: בדף העצמאי הסיום הוא redirect בשרת, ובתוך
@@ -79,7 +85,7 @@ async function register(
 
   const { data: existing, error: findError } = await db
     .from("event_registrations")
-    .select("id, stage, answers")
+    .select("id, stage, answers, notes")
     .eq("event_id", event.id)
     .eq("contact_id", contact.id)
     .maybeSingle();
@@ -92,7 +98,13 @@ async function register(
         .from("event_registrations")
         // מיזוג ולא דריסה: מי שממלא את הטופס שוב ומשאיר שדה לא-חובה ריק
         // לא אמור למחוק בכך את מה שענה עליו בפעם הקודמת.
-        .update({ stage, answers: { ...existing.answers, ...answers } })
+        // "מידע" נכתב רק כשהוא ריק: מה שגיא כתב על הליד (למשל אחרי שיחה) לא
+        // נדרס כשהוא ממלא את הטופס שוב.
+        .update({
+          stage,
+          answers: { ...existing.answers, ...answers },
+          ...(existing.notes?.trim() ? {} : { notes: WEBSITE_LEAD_NOTE }),
+        })
         .eq("id", existing.id)
     : await db.from("event_registrations").insert({
         event_id: event.id,
@@ -100,6 +112,7 @@ async function register(
         stage,
         source: "landing",
         answers,
+        notes: WEBSITE_LEAD_NOTE,
       });
 
   if (writeError) {
