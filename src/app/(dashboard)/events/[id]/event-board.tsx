@@ -208,7 +208,7 @@ export function EventBoard({
 
   return (
     <div className="flex flex-col gap-4">
-      <nav className="mb-1 flex gap-2 border-b border-[var(--border)]">
+      <nav className="mb-1 flex gap-1 overflow-x-auto [scrollbar-width:none] border-b border-[var(--border)] sm:gap-2">
         <TabButton current={tab === "leads"} onClick={() => setTab("leads")} label="מתעניינים" count={leads.length} />
         <TabButton current={tab === "regs"} onClick={() => setTab("regs")} label="נרשמים" count={regs.length} />
         <TabButton current={tab === "journey"} onClick={() => setTab("journey")} label="מסע לקוח" />
@@ -218,7 +218,7 @@ export function EventBoard({
         <>
           {/* שורה אחת של סינון. "הכל" = מי שבטיפול. ריטריט הבא ולא רלוונטי
               נדחפים לקצה השני של השורה — "בצד" — ולא נספרים ב"הכל". */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 [&>*]:shrink-0">
             <FilterChip active={filter === null} onClick={() => setFilter(null)} label="הכל" count={active.length} />
             {chips.map((s) => (
               <FilterChip
@@ -328,7 +328,7 @@ function TabButton({ current, onClick, label, count }: { current: boolean; onCli
       type="button"
       // הלשונית הפעילה: רקע בגוון הראשי, קו עבה ותווית כהה — ניכרת במבט.
       // השאר שקטות: בלי רקע, ותווית אפורה.
-      className={`tab inline-flex items-center gap-2 rounded-t-xl !border-b-[3px] !px-5 !py-2.5 text-base font-semibold ${
+      className={`tab inline-flex shrink-0 items-center gap-1.5 rounded-t-xl !border-b-[3px] !px-3 !py-2 text-sm font-semibold sm:gap-2 sm:!px-5 sm:!py-2.5 sm:text-base ${
         current ? "bg-[var(--primary-soft)]" : "hover:bg-[var(--surface-sunken)]"
       }`}
       aria-current={current ? "page" : undefined}
@@ -383,7 +383,23 @@ function LeadsTable({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="table-wrap">
+      {/* בטלפון: כרטיס לכל מתעניין. הטבלה ברוחב 1100 פיקסלים, ובמסך צר
+          "נרשם" ו"מידע" נשארו מחוץ למסך, מאחורי גלילה הצידה. */}
+      <div className="flex flex-col gap-2 md:hidden">
+        {shown.map((lead) => (
+          <LeadCard
+            key={lead.id}
+            lead={lead}
+            statuses={statuses}
+            setStatuses={setStatuses}
+            onStatus={onStatus}
+            onPatch={onPatch}
+            onRegister={onRegister}
+            onError={onError}
+          />
+        ))}
+      </div>
+      <div className="table-wrap hidden md:block">
         <table className="w-full min-w-[1100px]">
           <thead>
             <tr className="border-b border-[var(--border)]">
@@ -468,10 +484,124 @@ function LeadsTable({
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-[var(--subtle)]">
+      <p className="hidden text-xs text-[var(--subtle)] md:block">
         כל שינוי נשמר מיד. ״נרשם״ מעביר את הליד ללשונית הנרשמים, יחד עם המידע שנאסף עליו, ועוצר את מסע
         המתעניינים שלו.
       </p>
+    </div>
+  );
+}
+
+/** "054-123-4567" → "972541234567", לקישור wa.me. null אם אינו נראה כנייד. */
+function waLink(phone: string | null): string | null {
+  if (!phone) return null;
+  let digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  else if (digits.startsWith("0")) digits = `972${digits.slice(1)}`;
+  if (digits.length < 11 || digits.length > 16) return null;
+  return `https://wa.me/${digits}`;
+}
+
+/**
+ * מתעניין אחד בטלפון. אותם נתונים ואותה שמירה כמו שורת הטבלה, בסדר של
+ * שיחה: מי, איפה הוא עומד, מה ידוע עליו, ושלוש פעולות בגודל אגודל.
+ */
+function LeadCard({
+  lead,
+  statuses,
+  setStatuses,
+  onStatus,
+  onPatch,
+  onRegister,
+  onError,
+}: {
+  lead: BoardLead;
+  statuses: LeadStatus[];
+  setStatuses: (s: LeadStatus[]) => void;
+  onStatus: (lead: BoardLead, status: string) => void;
+  onPatch: (lead: BoardLead, patch: Partial<BoardLead>, server: LeadPatch) => void;
+  onRegister: (lead: BoardLead) => void;
+  onError: (text: string) => void;
+}) {
+  const tone = toneOf(statuses, lead.status);
+  const hue = tone ? ROW_HUE[tone] : null;
+  const wa = waLink(lead.phone);
+  return (
+    <div
+      className="rounded-xl border border-[var(--border)] p-3"
+      style={{
+        background: hue ? `color-mix(in oklab, ${hue} 12%, var(--surface))` : "var(--surface)",
+        boxShadow: `inset -4px 0 0 ${hue ?? (tone ? "var(--border-strong)" : FREE_FG)}`,
+      }}
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <Link href={`/contacts/${lead.contactId}`} className="truncate text-[15px] font-semibold hover:underline">
+          {lead.name}
+        </Link>
+        <span className="shrink-0 text-[11px] tabular-nums text-[var(--subtle)]">{lead.enteredAt}</span>
+      </div>
+
+      <div className="mt-2">
+        <StatusPicker
+          lead={lead}
+          statuses={statuses}
+          setStatuses={setStatuses}
+          onStatus={(status) => onStatus(lead, status)}
+          onCallback={(on, time) =>
+            onPatch(lead, { callbackOn: on, callbackTime: time }, { callback_on: on, callback_time: time })
+          }
+          onError={onError}
+          wrap
+        />
+      </div>
+
+      {lead.answers.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {lead.answers.map((a) => {
+            const v = verdict(a.answer);
+            return (
+              <span
+                key={a.question}
+                className="inline-flex max-w-full items-center gap-1 rounded-md bg-[var(--surface)] px-1.5 py-0.5 text-[11px] ring-1 ring-[var(--border)] ring-inset"
+              >
+                <span className="shrink-0 text-[var(--muted)]">{a.label}:</span>
+                <b className="truncate" style={{ color: v.color }}>
+                  {v.word}
+                </b>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="-mx-2 mt-1.5">
+        <NotesCell
+          value={lead.notes}
+          placeholder="+ הערה"
+          onSave={(notes) => onPatch(lead, { notes }, { notes })}
+        />
+      </div>
+
+      <div className="mt-2 flex gap-2">
+        {lead.phone && (
+          <a href={`tel:${lead.phone}`} className="btn-secondary h-10 flex-1 justify-center text-sm">
+            חיוג
+          </a>
+        )}
+        {wa && (
+          <a href={wa} target="_blank" rel="noreferrer" className="btn-secondary h-10 flex-1 justify-center text-sm">
+            וואטסאפ
+          </a>
+        )}
+        <button
+          type="button"
+          className="btn-secondary h-10 flex-1 justify-center text-sm font-semibold"
+          style={{ color: "var(--ok)" }}
+          onClick={() => onRegister(lead)}
+        >
+          ✓ נרשם
+        </button>
+      </div>
     </div>
   );
 }
@@ -558,9 +688,10 @@ function FormAnswers({ answers }: { answers: BoardLead["answers"] }) {
 }
 
 function verdict(answer: string): { word: string; color: string } {
+  // "לא בטוח" לפני "לא": אחרת הוא נתפס כ"לא" אדום
+  if (/אשמח להבין|לא בטוח|אולי/.test(answer)) return { word: "לא בטוח", color: "var(--warn)" };
   if (answer.startsWith("כן")) return { word: "כן", color: "var(--ok)" };
   if (answer.startsWith("לא")) return { word: "לא", color: "var(--danger)" };
-  if (/אשמח להבין|לא בטוח|אולי/.test(answer)) return { word: "לא בטוח", color: "var(--warn)" };
   return { word: answer, color: "var(--foreground)" };
 }
 
@@ -572,6 +703,7 @@ function StatusPicker({
   onStatus,
   onCallback,
   onError,
+  wrap = false,
 }: {
   lead: BoardLead;
   statuses: LeadStatus[];
@@ -579,6 +711,8 @@ function StatusPicker({
   onStatus: (status: string) => void;
   onCallback: (on: string | null, time: string | null) => void;
   onError: (text: string) => void;
+  /** בכרטיס צר: שדות "לחזור אליו" יורדים שורה במקום לדחוק את התג */
+  wrap?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -611,7 +745,7 @@ function StatusPicker({
   }
 
   return (
-    <div ref={ref} className="relative flex items-center gap-1.5 whitespace-nowrap">
+    <div ref={ref} className={`relative flex items-center gap-1.5 whitespace-nowrap ${wrap ? "flex-wrap" : ""}`}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
