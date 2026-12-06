@@ -72,8 +72,9 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // Runs on every page route, but not on /api/* (each API route owns its own auth —
   // Supabase session for dashboard-facing endpoints, bearer tokens for the
-  // Green API webhook and the Vercel Cron callback) or static assets.
+  // Green API webhook and the Vercel Cron callback) or static assets — the
+  // PWA manifest included, since browsers fetch it without cookies.
   matcher: [
-    "/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Rubik, IBM_Plex_Sans_Hebrew, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -38,6 +38,17 @@ const plexMono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: "מערכת CRM",
   description: "ניהול לידים, וואטסאפ ומייל במקום אחד",
+  // באייפון "הוספה למסך הבית" קורא את אלה ולא את ה-manifest: בלעדיהם האייקון
+  // הוא צילום מסך מכווץ והאפליקציה נפתחת בתוך ספארי.
+  appleWebApp: { capable: true, title: "CRM", statusBarStyle: "default" },
+  icons: { apple: "/apple-touch-icon.png" },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbfaf8" },
+    { media: "(prefers-color-scheme: dark)", color: "#10140f" },
+  ],
 };
 
 /**
