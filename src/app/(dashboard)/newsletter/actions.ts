@@ -23,14 +23,27 @@ export type UploadResult = { ok: true; url: string } | { ok: false; error: strin
 
 const blockSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), html: z.string() }),
-  z.object({ type: z.literal("image"), url: z.string().url(), alt: z.string() }),
+  z.object({
+    type: z.literal("image"),
+    url: z.string().url("באחד מבלוקי התמונה עוד אין תמונה. העלה תמונה או מחק את הבלוק."),
+    alt: z.string(),
+  }),
   z.object({
     type: z.literal("youtube"),
     // בדיוק 11 תווים — הפורמט של יוטיוב. חילוץ מקישור נעשה בעורך.
-    videoId: z.string().regex(/^[\w-]{11}$/),
+    //
+    // ההודעה בעברית ובמילים של מי שכותב: בלי היא הייתה מגיעה למסך כ-
+    // ‎Invalid string: must match pattern‎ (6.12.2026), שלא אומר כלום על מה
+    // צריך לתקן.
+    videoId: z
+      .string()
+      .regex(
+        /^[\w-]{11}$/,
+        "באחד מבלוקי הסרטון לא זוהה סרטון. הדבק קישור לסרטון ביוטיוב, או מחק את הבלוק."
+      ),
     caption: z.string(),
     title: z.string().optional(),
-    thumbUrl: z.string().url().optional(),
+    thumbUrl: z.string().url("תמונת הסרטון לא נשמרה כמו שצריך. הדבק את הקישור מחדש.").optional(),
   }),
   z.object({
     type: z.literal("button"),

@@ -18,7 +18,11 @@ export type EmailBlock =
   | { type: "text"; text: string }
   | { type: "image"; url: string; alt: string }
   | { type: "button"; label: string; url: string }
-  | { type: "youtube"; videoId: string; caption: string };
+  /**
+   * thumbUrl — תמונת הסרטון עם כפתור "פליי" צרוב בה (src/lib/youtube-thumb.ts).
+   * נשמרת כשדה שלישי בסימון. נוסח בלעדיה נשלח עם תמונת יוטיוב הרגילה.
+   */
+  | { type: "youtube"; videoId: string; caption: string; thumbUrl?: string };
 
 const MARKER = /^\[\[(image|button|youtube):(.*)\]\]$/;
 
@@ -44,7 +48,7 @@ export function youtubeId(input: string): string | null {
   const value = input.trim();
   if (/^[\w-]{11}$/.test(value)) return value;
   const match = value.match(
-    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([\w-]{11})/
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/|video\/)|youtu\.be\/)([\w-]{11})/
   );
   return match?.[1] ?? null;
 }
@@ -71,11 +75,14 @@ export function parseEmailBody(body: string): EmailBlock[] {
       text.push(line);
       continue;
     }
-    const [first = "", second = ""] = match[2].split("|").map((part) => part.trim());
+    const [first = "", second = "", third = ""] = match[2].split("|").map((part) => part.trim());
     let block: EmailBlock | null = null;
     if (match[1] === "image") block = { type: "image", url: first, alt: second };
     if (match[1] === "button") block = { type: "button", label: first, url: second };
-    if (match[1] === "youtube") block = { type: "youtube", videoId: first, caption: second };
+    if (match[1] === "youtube") {
+      block = { type: "youtube", videoId: first, caption: second };
+      if (third) block.thumbUrl = third;
+    }
     if (!block) {
       text.push(line);
       continue;
@@ -98,7 +105,10 @@ export function serializeEmailBlocks(blocks: EmailBlock[]): string {
         case "button":
           return `[[button: ${cleanText(block.label)} | ${cleanUrl(block.url)}]]`;
         case "youtube":
-          return `[[youtube: ${cleanText(block.videoId)} | ${cleanText(block.caption)}]]`;
+          // השדה השלישי רק כשיש תמונה, כדי שנוסח בלעדיה ייראה בדיוק כמו קודם.
+          return block.thumbUrl
+            ? `[[youtube: ${cleanText(block.videoId)} | ${cleanText(block.caption)} | ${cleanUrl(block.thumbUrl)}]]`
+            : `[[youtube: ${cleanText(block.videoId)} | ${cleanText(block.caption)}]]`;
       }
     })
     .filter((part) => part.trim())
@@ -202,10 +212,13 @@ function blockToHtml(block: EmailBlock): string {
       const id = youtubeId(block.videoId);
       if (!id) return "";
       // אין iframe במיילים. תמונת התצוגה של יוטיוב עטופה בקישור לסרטון.
+      // עם thumbUrl — התמונה שכפתור הפליי צרוב בה, כמו בניוזלטר.
+      const thumb = block.thumbUrl ? safeUrl(block.thumbUrl) : null;
+      const src = thumb ? escapeHtml(thumb) : `https://img.youtube.com/vi/${id}/hqdefault.jpg`;
       const caption = block.caption
         ? `<div style="margin:8px 0 0;font-size:14px;line-height:1.6;color:#6b6459;">${escapeHtml(block.caption)}</div>`
         : "";
-      return `<div style="margin:0 0 20px;"><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener"><img src="https://img.youtube.com/vi/${id}/hqdefault.jpg" alt="${escapeHtml(block.caption) || "צפייה בסרטון"}" width="${CONTENT_WIDTH}" style="display:block;width:100%;max-width:${CONTENT_WIDTH}px;height:auto;border:0;border-radius:12px;" /></a>${caption}</div>`;
+      return `<div style="margin:0 0 20px;"><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener"><img src="${src}" alt="${escapeHtml(block.caption) || "צפייה בסרטון"}" width="${CONTENT_WIDTH}" style="display:block;width:100%;max-width:${CONTENT_WIDTH}px;height:auto;border:0;border-radius:12px;" /></a>${caption}</div>`;
     }
   }
 }

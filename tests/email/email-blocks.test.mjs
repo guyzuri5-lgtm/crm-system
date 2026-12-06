@@ -62,6 +62,8 @@ test("youtubeId understands the common link shapes", () => {
     "https://youtu.be/dQw4w9WgXcQ?t=3",
     "https://www.youtube.com/shorts/dQw4w9WgXcQ",
     "https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ",
+    // מה שמעתיקים מ-YouTube Studio כשמנהלים סרטון שלך (6.12.2026)
+    "https://studio.youtube.com/video/dQw4w9WgXcQ/edit",
     "dQw4w9WgXcQ",
   ]) {
     assert.equal(youtubeId(url), "dQw4w9WgXcQ", url);
@@ -74,4 +76,28 @@ test("preview text replaces markers with short Hebrew labels", () => {
     emailBodyPreviewText("היי\n\n[[image: https://a/b.jpg | החלל]]\n\n[[button: להרשמה | https://x]]"),
     "היי\n\n[תמונה: החלל]\n\n[כפתור: להרשמה]"
   );
+});
+
+test("a video block keeps its play-button thumbnail through save and render", () => {
+  const thumb = "https://cdn.x/newsletter/youtube-dQw4w9WgXcQ-ab12.jpg";
+  const blocks = [{ type: "youtube", videoId: "dQw4w9WgXcQ", caption: "שתי דקות", thumbUrl: thumb }];
+  const body = serializeEmailBlocks(blocks);
+  assert.deepEqual(parseEmailBody(body), blocks);
+
+  const html = renderEmailHtml(body);
+  assert.match(html, /youtube-dQw4w9WgXcQ-ab12\.jpg/);
+  assert.doesNotMatch(html, /hqdefault/);
+  assert.match(html, /youtube\.com\/watch\?v=dQw4w9WgXcQ/);
+});
+
+test("a video block without a thumbnail is saved exactly as before", () => {
+  const blocks = [{ type: "youtube", videoId: "dQw4w9WgXcQ", caption: "צפו" }];
+  assert.equal(serializeEmailBlocks(blocks), "[[youtube: dQw4w9WgXcQ | צפו]]");
+  assert.deepEqual(parseEmailBody("[[youtube: dQw4w9WgXcQ | צפו]]"), blocks);
+});
+
+test("a thumbnail that is not http(s) falls back to YouTube's own image", () => {
+  const html = renderEmailHtml("[[youtube: dQw4w9WgXcQ | x | javascript:alert(1)]]");
+  assert.match(html, /hqdefault/);
+  assert.doesNotMatch(html, /javascript:/);
 });

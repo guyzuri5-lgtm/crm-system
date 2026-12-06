@@ -5,6 +5,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { verifyTeamMember } from "@/lib/dal";
 import { uploadPublicImage } from "@/lib/media";
+import { createYoutubePlayThumb } from "@/lib/youtube-thumb";
 import { listTemplateBlockers } from "./blockers";
 import type { ActionResult } from "@/lib/action-result";
 
@@ -195,5 +196,18 @@ export async function uploadTemplateImageAction(formData: FormData): Promise<Tem
     return { ok: true, url: await uploadPublicImage(file, "templates") };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "ההעלאה נכשלה. נסה שוב." };
+  }
+}
+
+/**
+ * תמונת סרטון עם כפתור "פליי", לקטע סרטון בנוסח מייל. אותה תמונה כמו
+ * בניוזלטר. נכשלת? המייל עדיין יוצא עם תמונת יוטיוב הרגילה — ולכן מוחזרת.
+ */
+export async function makeTemplateYoutubeThumbAction(videoId: string): Promise<TemplateImageResult> {
+  await verifyTeamMember();
+  try {
+    return { ok: true, url: await createYoutubePlayThumb(videoId) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "יצירת התמונה נכשלה." };
   }
 }

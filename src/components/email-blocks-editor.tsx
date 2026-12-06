@@ -2,7 +2,10 @@
 
 import Image from "next/image";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { uploadTemplateImageAction } from "@/app/(dashboard)/templates/actions";
+import {
+  makeTemplateYoutubeThumbAction,
+  uploadTemplateImageAction,
+} from "@/app/(dashboard)/templates/actions";
 import {
   parseEmailBody,
   renderEmailHtml,
@@ -80,14 +83,51 @@ export function EmailBlocksEditor({
   const [error, setError] = useState<string | null>(null);
   const [uploading, startUpload] = useTransition();
   const textRefs = useRef(new Map<string, HTMLTextAreaElement>());
+  /** סרטונים שהתמונה שלהם (עם כפתור הפליי) עוד נבנית בשרת. */
+  const [thumbsPending, setThumbsPending] = useState<string[]>([]);
+  // התשובה על התמונה מגיעה אחרי רינדור אחר, ו-commit שנקרא ממנה צריך את
+  // הקטעים של עכשיו — לא את אלה שהיו כשהקישור הודבק.
+  const latest = useRef(blocks);
 
   function commit(next: Keyed[]) {
+    latest.current = next;
     setBlocks(next);
     onChange(serializeEmailBlocks(next));
   }
 
+  /**
+   * קישור חדש לסרטון: המזהה נשמר מיד, והתמונה עם כפתור הפליי נבנית ברקע.
+   * נכתבת רק לקטע שעדיין מחזיק את אותו סרטון.
+   */
+  function setVideo(key: string, videoId: string) {
+    patch(key, { videoId, thumbUrl: undefined });
+    if (!videoId) return;
+
+    setThumbsPending((current) => [...current, videoId]);
+    void Promise.resolve()
+      .then(() => makeTemplateYoutubeThumbAction(videoId))
+      .catch((err: unknown) => ({
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      }))
+      .then((result) => {
+        setThumbsPending((current) => current.filter((id) => id !== videoId));
+        if (!result.ok) {
+          setError(`תמונת הסרטון: ${result.error}`);
+          return;
+        }
+        commit(
+          latest.current.map((b) =>
+            b.key === key && b.type === "youtube" && b.videoId === videoId
+              ? { ...b, thumbUrl: result.url }
+              : b
+          )
+        );
+      });
+  }
+
   function patch(key: string, values: Partial<EmailBlock>) {
-    commit(blocks.map((b) => (b.key === key ? ({ ...b, ...values } as Keyed) : b)));
+    commit(latest.current.map((b) => (b.key === key ? ({ ...b, ...values } as Keyed) : b)));
   }
 
   function move(index: number, direction: -1 | 1) {
@@ -278,7 +318,10 @@ export function EmailBlocksEditor({
                           block.videoId ? `https://www.youtube.com/watch?v=${block.videoId}` : ""
                         }
                         placeholder="https://youtu.be/..."
-                        onChange={(e) => patch(block.key, { videoId: youtubeId(e.target.value) ?? "" })}
+                        onChange={(e) => {
+                          const id = youtubeId(e.target.value) ?? "";
+                          if (id !== block.videoId) setVideo(block.key, id);
+                        }}
                       />
                     </label>
                     <label className="field-label">
@@ -291,7 +334,12 @@ export function EmailBlocksEditor({
                     </label>
                     {!block.videoId && (
                       <p className="text-xs text-[var(--subtle)] @md:col-span-2">
-                        מדביקים קישור מיוטיוב. במייל תופיע תמונה של הסרטון, ולחיצה עליה פותחת אותו.
+                        מדביקים קישור מיוטיוב. במייל תופיע תמונה של הסרטון עם כפתור פליי, ולחיצה עליה פותחת אותו.
+                      </p>
+                    )}
+                    {thumbsPending.includes(block.videoId) && (
+                      <p className="text-xs text-[var(--subtle)] @md:col-span-2">
+                        מכין את התמונה עם כפתור הפליי…
                       </p>
                     )}
                   </div>
