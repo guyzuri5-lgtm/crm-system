@@ -617,12 +617,6 @@ function callAgo(iso: string, now: Date): string {
   return `לפני ${days} ימים`;
 }
 
-function callsCount(n: number): string {
-  if (n === 0) return "אין שיחות";
-  if (n === 1) return "שיחה אחת";
-  return `${n} שיחות`;
-}
-
 /** התא של עמודת "שיחות": כמה, ומתי האחרונה. הלחיצה עליו פותחת את היומן. */
 function CallsButton({ lead, open, onClick }: { lead: BoardLead; open: boolean; onClick: () => void }) {
   const last = lead.calls.at(-1);
@@ -638,10 +632,19 @@ function CallsButton({ lead, open, onClick }: { lead: BoardLead; open: boolean; 
           : { borderColor: "var(--border-strong)", background: "var(--surface)" }
       }
     >
-      <span className="flex min-w-0 flex-col">
-        <span className="text-sm text-[var(--foreground)]">{callsCount(lead.calls.length)}</span>
-        <span className="truncate text-xs text-[var(--muted)]" suppressHydrationWarning>
-          {last ? `אחרונה ${callAgo(last.at, new Date())}` : "עוד לא התקשרת"}
+      <span className="flex min-w-0 items-center gap-2">
+        {/* המספר גדול: בסריקה של הרשימה זה מה שמחפשים */}
+        <span
+          className="min-w-[1.25ch] text-center font-[family-name:var(--font-display)] text-[22px] leading-none font-semibold tabular-nums"
+          style={{ color: lead.calls.length ? "var(--foreground)" : "var(--subtle)" }}
+        >
+          {lead.calls.length}
+        </span>
+        <span className="flex min-w-0 flex-col">
+          <span className="text-xs text-[var(--muted)]">{lead.calls.length === 1 ? "שיחה" : "שיחות"}</span>
+          <span className="truncate text-xs text-[var(--muted)]" suppressHydrationWarning>
+            {last ? `אחרונה ${callAgo(last.at, new Date())}` : "עוד לא התקשרת"}
+          </span>
         </span>
       </span>
       <svg
