@@ -330,7 +330,13 @@ export function EventBoard({
             />
           ) : (
             <LeadsTable
-              leads={filter ? active.filter((l) => l.status === filter) : active}
+              leads={
+                filter === LEAD_CALLBACK
+                  ? active.filter((l) => l.status === filter).sort(byCallback)
+                  : filter
+                    ? active.filter((l) => l.status === filter)
+                    : active
+              }
               anyLeads={active.length > 0}
               statuses={statuses}
               setStatuses={setStatuses}
@@ -1049,6 +1055,43 @@ function verdict(answer: string): { word: string; color: string } {
 }
 
 /** תג סטטוס שנפתח לתפריט: רשימה, כתיבה חופשית, ועריכת הרשימה. */
+// ── מתי לחזור ───────────────────────────────────────────────────────────────
+
+/**
+ * חלק ביום נשמר בעמודת השעה הקיימת (callback_time) כשעה קבועה — כך אין צורך
+ * במיגרציה, והמיון לפי תאריך ואז שעה ממיין גם לפי בוקר→צהריים→ערב. שעה ישנה
+ * שהוקלדה לפני כן משויכת לחלק שהיא נופלת בו.
+ */
+const DAY_PARTS = [
+  { key: "morning", label: "בוקר", time: "09:00" },
+  { key: "noon", label: "צהריים", time: "13:00" },
+  { key: "evening", label: "ערב", time: "19:00" },
+] as const;
+
+function dayPartOf(time: string | null): (typeof DAY_PARTS)[number]["key"] | null {
+  if (!time) return null;
+  const hour = Number(time.slice(0, 2));
+  if (hour < 12) return "morning";
+  if (hour < 17) return "noon";
+  return "evening";
+}
+
+/** "2026-12-07" של היום בשעון ישראל — אותה צורה של שדה התאריך. */
+function todayInIsrael(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: ISRAEL_TZ }).format(new Date());
+}
+
+function overdue(on: string | null): boolean {
+  return !!on && on < todayInIsrael();
+}
+
+/** "לחזור אליו": הקרוב ביותר למעלה. בלי תאריך — בסוף, לפי סדר הכניסה. */
+function byCallback(a: BoardLead, b: BoardLead): number {
+  const day = (a.callbackOn ?? "9999-99-99").localeCompare(b.callbackOn ?? "9999-99-99");
+  if (day) return day;
+  return (a.callbackTime ?? "99:99").localeCompare(b.callbackTime ?? "99:99");
+}
+
 function StatusPicker({
   lead,
   statuses,
@@ -1114,22 +1157,43 @@ function StatusPicker({
       </button>
 
       {lead.status === LEAD_CALLBACK && (
-        // יום ושעה בשני שדות: "לחזור ביום שני" בלי שעה הוא תשובה לגיטימית
-        <div className="flex gap-1">
+        // יום, ולידו חלק ביום — לא שעה מדויקת. "לחזור ביום שני" בלי חלק ביום
+        // הוא תשובה לגיטימית, ולכן שני השדות נפרדים.
+        <div className="flex items-center gap-1">
           <input
             type="date"
             value={lead.callbackOn ?? ""}
             onChange={(e) => onCallback(e.target.value || null, lead.callbackTime)}
-            className="input h-7 w-[118px] px-1.5 py-0 text-xs"
+            className={`input w-[118px] px-1.5 py-0 text-xs ${wrap ? "h-9" : "h-7"}`}
+            style={overdue(lead.callbackOn) ? { borderColor: "var(--danger)", color: "var(--danger)" } : undefined}
+            title={overdue(lead.callbackOn) ? "התאריך עבר" : undefined}
             aria-label="באיזה יום לחזור אליו"
           />
-          <input
-            type="time"
-            value={lead.callbackTime?.slice(0, 5) ?? ""}
-            onChange={(e) => onCallback(lead.callbackOn, e.target.value || null)}
-            className="input h-7 w-[76px] px-1.5 py-0 text-xs"
-            aria-label="באיזו שעה לחזור אליו"
-          />
+          <div role="group" aria-label="באיזה חלק של היום" className="flex overflow-hidden rounded-lg border border-[var(--border-strong)]">
+            {DAY_PARTS.map((part) => {
+              const on = dayPartOf(lead.callbackTime) === part.key;
+              return (
+                <button
+                  key={part.key}
+                  type="button"
+                  aria-pressed={on}
+                  // לחיצה שנייה על החלק שנבחר מנקה אותו
+                  onClick={() => onCallback(lead.callbackOn, on ? null : part.time)}
+                  // בכרטיס של הטלפון: גובה של אגודל
+                  className={`font-medium transition-colors not-last:border-e not-last:border-[var(--border)] ${
+                    wrap ? "h-[34px] px-2.5 text-[13px]" : "h-[26px] px-1.5 text-[11.5px]"
+                  }`}
+                  style={
+                    on
+                      ? { background: "var(--primary-soft)", color: "var(--primary)", fontWeight: 600 }
+                      : { background: "var(--surface)", color: "var(--muted)" }
+                  }
+                >
+                  {part.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
