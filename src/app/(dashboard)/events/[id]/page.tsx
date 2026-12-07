@@ -15,7 +15,7 @@ import type {
 import { CopyLink } from "../../booking/copy-link";
 import { CopyEmbed } from "@/components/copy-embed";
 import { EventJourney, EventJourneySkeleton } from "./event-journey";
-import { EventBoard, type BoardLead, type BoardRegistrant } from "./event-board";
+import { EventBoard, type BoardCall, type BoardLead, type BoardRegistrant } from "./event-board";
 import { WebsiteSyncCard } from "@/components/website-sync-card";
 import { retryEventWordPressSyncAction, toggleEventActiveAction } from "../actions";
 
@@ -101,6 +101,23 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
     db.from("lead_statuses").select("*").order("position"),
   ]);
 
+  // יומן השיחות (0064). שאילתה נפרדת ולא embed: אם הטבלה עוד לא קיימת, הדף
+  // ממשיך לעבוד כמו קודם ורק מציג מה להריץ.
+  const { data: callsRaw, error: callsError } = await db
+    .from("lead_calls")
+    .select("id, registration_id, answered, note, created_at, event_registrations!inner(event_id)")
+    .eq("event_registrations.event_id", event.id)
+    .order("created_at")
+    .returns<{ id: string; registration_id: string; answered: boolean; note: string | null; created_at: string }[]>();
+  const callsMissing = !!callsError && ["42P01", "PGRST205", "PGRST200"].includes(callsError.code ?? "");
+  if (callsError && !callsMissing) throw callsError;
+  const callsByLead = new Map<string, BoardCall[]>();
+  for (const c of callsRaw ?? []) {
+    const list = callsByLead.get(c.registration_id) ?? [];
+    list.push({ id: c.id, answered: c.answered, note: c.note ?? "", at: c.created_at });
+    callsByLead.set(c.registration_id, list);
+  }
+
   assertEventsMigrated(error);
   if (error) {
     // 42703 = עמודה חסרה: 0060 עוד לא רץ. הודעה שאומרת מה לעשות, ולא קריסה.
@@ -127,6 +144,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
       callbackOn: r.callback_on,
       callbackTime: r.callback_time,
       notes: r.notes ?? "",
+      calls: callsByLead.get(r.id) ?? [],
       answers: formAnswers(r.answers, event.custom_fields),
       enteredAt: enteredAt(r.created_at),
     }));
@@ -180,6 +198,7 @@ export default async function EventPage({ params }: PageProps<"/events/[id]">) {
         initialLeads={leads}
         initialRegistrants={registrants}
         initialStatuses={(statusesRaw ?? []) as LeadStatus[]}
+        callsMissing={callsMissing}
         journey={
           <Suspense fallback={<EventJourneySkeleton />}>
             <EventJourney eventId={event.id} eventName={event.name} />

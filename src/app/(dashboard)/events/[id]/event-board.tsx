@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -21,10 +22,13 @@ import {
 } from "@/lib/supabase/database.types";
 import type { ActionResult } from "@/lib/action-result";
 import {
+  addLeadCallAction,
+  deleteLeadCallAction,
   deleteLeadStatusAction,
   registerLeadAction,
   saveLeadStatusAction,
   updateLeadAction,
+  updateLeadCallAction,
   updateRegistrantAction,
   type LeadPatch,
 } from "./lead-actions";
@@ -39,6 +43,14 @@ import {
  * שלב paid: מי שגיא סימן "נרשם", או מי ששילם בגרואו.
  */
 
+/** שיחה אחת ביומן (0064). at = הרגע שנשמרה, ISO. */
+export type BoardCall = {
+  id: string;
+  answered: boolean;
+  note: string;
+  at: string;
+};
+
 export type BoardLead = {
   id: string;
   contactId: string;
@@ -47,7 +59,10 @@ export type BoardLead = {
   status: string;
   callbackOn: string | null;
   callbackTime: string | null;
+  /** "מידע" מלפני היומן. נשאר להצגה ולעריכה, ואינו נספר כשיחה. */
   notes: string;
+  /** מהישנה לחדשה. מספר השיחה = המקום ברשימה. */
+  calls: BoardCall[];
   answers: { label: string; answer: string; question: string }[];
   /** "5.12 · 08:33" — מעוצב בשרת, בשעון ישראל */
   enteredAt: string;
@@ -92,6 +107,9 @@ const ROW_HUE: Record<LeadStatusTone, string | null> = {
 };
 const FREE_FG = "var(--primary)";
 
+/** "לא ענה" על ליד חדש מעביר אותו לסטטוס הזה — אם הוא עדיין ברשימה. */
+const LEAD_NO_ANSWER = "אין מענה";
+
 function toneOf(statuses: LeadStatus[], label: string): LeadStatusTone | null {
   return statuses.find((s) => s.label === label)?.tone ?? null;
 }
@@ -103,12 +121,15 @@ export function EventBoard({
   initialLeads,
   initialRegistrants,
   initialStatuses,
+  callsMissing,
   journey,
 }: {
   eventId: string;
   initialLeads: BoardLead[];
   initialRegistrants: BoardRegistrant[];
   initialStatuses: LeadStatus[];
+  /** טבלת היומן עוד לא קיימת: 0064 לא רץ */
+  callsMissing: boolean;
   journey: ReactNode;
 }) {
   const [tab, setTab] = useState<Tab>("leads");
@@ -156,6 +177,48 @@ export function EventBoard({
     setLeads((all) => all.map((l) => (l.id === lead.id ? { ...l, ...patch } : l)));
     void run(updateLeadAction(lead.id, eventId, server), () =>
       setLeads((all) => all.map((l) => (l.id === lead.id ? before : l)))
+    );
+  }
+
+  function setCalls(leadId: string, change: (calls: BoardCall[]) => BoardCall[]) {
+    setLeads((all) => all.map((l) => (l.id === leadId ? { ...l, calls: change(l.calls) } : l)));
+  }
+
+  /**
+   * שיחה חדשה ביומן. מוצגת מיד; התאריך שמוצג הוא של הדפדפן, ובטעינה הבאה
+   * מתחלף בזה שנרשם בשרת (שניהם אותו רגע).
+   */
+  function addCall(lead: BoardLead, answered: boolean, note: string) {
+    const call: BoardCall = { id: crypto.randomUUID(), answered, note: note.trim(), at: new Date().toISOString() };
+    const number = lead.calls.length + 1;
+    setCalls(lead.id, (calls) => [...calls, call]);
+
+    // ליד חדש שלא ענה עובר ל"אין מענה" — כך הצבע של השורה כבר אומר שניסו
+    const moveTo =
+      !answered && lead.status === LEAD_NEW && statuses.some((st) => st.label === LEAD_NO_ANSWER)
+        ? LEAD_NO_ANSWER
+        : null;
+    if (moveTo) patchLead(lead, { status: moveTo }, { lead_status: moveTo });
+
+    void run(addLeadCallAction(call.id, lead.id, eventId, answered, call.note), () =>
+      setCalls(lead.id, (calls) => calls.filter((c) => c.id !== call.id))
+    );
+    showToast({
+      text: `נרשמה שיחה ${number}${answered ? "" : " · לא ענה"}${moveTo ? ` · הסטטוס: ${moveTo}` : ""}`,
+      undo: () => {
+        setCalls(lead.id, (calls) => calls.filter((c) => c.id !== call.id));
+        void run(deleteLeadCallAction(call.id, eventId), () =>
+          setCalls(lead.id, (calls) => [...calls, call].sort((a, b) => a.at.localeCompare(b.at)))
+        );
+        if (moveTo) patchLead({ ...lead, status: moveTo }, { status: lead.status }, { lead_status: lead.status });
+      },
+    });
+  }
+
+  function editCall(lead: BoardLead, call: BoardCall, note: string) {
+    setCalls(lead.id, (calls) => calls.map((c) => (c.id === call.id ? { ...c, note } : c)));
+    void run(updateLeadCallAction(call.id, eventId, note), () =>
+      setCalls(lead.id, (calls) => calls.map((c) => (c.id === call.id ? call : c)))
     );
   }
 
@@ -275,6 +338,7 @@ export function EventBoard({
               onPatch={patchLead}
               onRegister={setConfirming}
               onError={(text) => showToast({ text, error: true })}
+              calls={{ missing: callsMissing, onAdd: addCall, onEdit: editCall }}
             />
           )}
         </>
@@ -350,6 +414,13 @@ function TabButton({ current, onClick, label, count }: { current: boolean; onCli
 
 // ── מתעניינים ───────────────────────────────────────────────────────────────
 
+type CallsApi = {
+  /** טבלת היומן עוד לא קיימת: 0064 לא רץ */
+  missing: boolean;
+  onAdd: (lead: BoardLead, answered: boolean, note: string) => void;
+  onEdit: (lead: BoardLead, call: BoardCall, note: string) => void;
+};
+
 function LeadsTable({
   leads,
   anyLeads,
@@ -359,6 +430,7 @@ function LeadsTable({
   onPatch,
   onRegister,
   onError,
+  calls,
 }: {
   leads: BoardLead[];
   anyLeads: boolean;
@@ -368,7 +440,11 @@ function LeadsTable({
   onPatch: (lead: BoardLead, patch: Partial<BoardLead>, server: LeadPatch) => void;
   onRegister: (lead: BoardLead) => void;
   onError: (text: string) => void;
+  calls: CallsApi;
 }) {
+  // יומן אחד פתוח בכל פעם: עובדים על מתעניין אחד, ושני יומנים פתוחים דוחפים
+  // את שאר הרשימה מחוץ למסך.
+  const [openId, setOpenId] = useState<string | null>(null);
   const shown = leads;
 
   if (!leads.length) {
@@ -381,9 +457,16 @@ function LeadsTable({
     );
   }
 
+  const toggle = (id: string) => setOpenId((cur) => (cur === id ? null : id));
+
   return (
     <div className="flex flex-col gap-3">
-      {/* בטלפון: כרטיס לכל מתעניין. הטבלה ברוחב 1100 פיקסלים, ובמסך צר
+      {calls.missing && (
+        <div className="card text-sm" style={{ background: "var(--warn-soft)", color: "var(--warn)" }}>
+          יומן השיחות עוד לא פעיל. יש להריץ את supabase/migrations/0064_lead_calls.sql ב-SQL editor של Supabase.
+        </div>
+      )}
+      {/* בטלפון: כרטיס לכל מתעניין. הטבלה ברוחב 1180 פיקסלים, ובמסך צר
           "נרשם" ו"מידע" נשארו מחוץ למסך, מאחורי גלילה הצידה. */}
       <div className="flex flex-col gap-2 md:hidden">
         {shown.map((lead) => (
@@ -396,17 +479,21 @@ function LeadsTable({
             onPatch={onPatch}
             onRegister={onRegister}
             onError={onError}
+            calls={calls}
+            open={openId === lead.id}
+            onToggle={() => toggle(lead.id)}
           />
         ))}
       </div>
       <div className="table-wrap hidden md:block">
-        <table className="w-full min-w-[1100px]">
+        <table className="w-full min-w-[1180px]">
           <thead>
             <tr className="border-b border-[var(--border)]">
               <th className="th">שם</th>
               <th className="th">טלפון</th>
               <th className="th">סטטוס</th>
-              <th className="th w-[45%]">מידע</th>
+              <th className="th w-[150px]">שיחות</th>
+              <th className="th w-[40%]">מידע</th>
               <th className="th">נכנס</th>
               <th className="th" />
             </tr>
@@ -416,78 +503,331 @@ function LeadsTable({
               const tone = toneOf(statuses, lead.status);
               // סטטוס חופשי (לא מהרשימה): שורה לבנה, ופס בצבע הראשי
               const hue = tone ? ROW_HUE[tone] : null;
+              const open = openId === lead.id;
+              const rowBg = hue ? `color-mix(in oklab, ${hue} 24%, var(--surface))` : "var(--surface)";
+              const edge = `inset -5px 0 0 ${hue ?? (tone ? "var(--border)" : FREE_FG)}`;
               return (
-                <tr
-                  key={lead.id}
-                  className="border-b border-[var(--border)] align-middle last:border-0"
-                  // כל השורה בגוון הסטטוס, כדי שהרשימה תיסרק בעין לפי צבע
-                  style={{
-                    background: hue ? `color-mix(in oklab, ${hue} 24%, var(--surface))` : "var(--surface)",
-                  }}
-                >
-                  <td
-                    className="td whitespace-nowrap py-1.5 font-medium"
-                    style={{ boxShadow: `inset -5px 0 0 ${hue ?? (tone ? "var(--border)" : FREE_FG)}` }}
+                <Fragment key={lead.id}>
+                  <tr
+                    className={`align-middle ${open ? "" : "border-b border-[var(--border)] last:border-0"}`}
+                    // כל השורה בגוון הסטטוס, כדי שהרשימה תיסרק בעין לפי צבע
+                    style={{ background: rowBg }}
                   >
-                    <Link href={`/contacts/${lead.contactId}`} className="hover:underline">
-                      {lead.name}
-                    </Link>
-                  </td>
-                  <td className="td whitespace-nowrap py-1.5" dir="ltr">
-                    {lead.phone ? (
-                      <a href={`tel:${lead.phone}`} className="text-[var(--muted)] hover:text-[var(--primary)]">
-                        {lead.phone}
-                      </a>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="td py-1.5">
-                    <StatusPicker
-                      lead={lead}
-                      statuses={statuses}
-                      setStatuses={setStatuses}
-                      onStatus={(status) => onStatus(lead, status)}
-                      onCallback={(on, time) =>
-                        onPatch(lead, { callbackOn: on, callbackTime: time }, { callback_on: on, callback_time: time })
-                      }
-                      onError={onError}
-                    />
-                  </td>
-                  <td className="td py-1.5">
-                    <div className="flex items-center gap-2">
-                      <FormAnswers answers={lead.answers} />
-                      <div className="min-w-0 flex-1">
-                        <NotesCell
-                          value={lead.notes}
-                          placeholder="מה עלה בשיחה…"
-                          onSave={(notes) => onPatch(lead, { notes }, { notes })}
-                        />
+                    <td className="td whitespace-nowrap py-1.5 font-medium" style={{ boxShadow: edge }}>
+                      <Link href={`/contacts/${lead.contactId}`} className="hover:underline">
+                        {lead.name}
+                      </Link>
+                    </td>
+                    <td className="td whitespace-nowrap py-1.5" dir="ltr">
+                      {lead.phone ? (
+                        <a href={`tel:${lead.phone}`} className="text-[var(--muted)] hover:text-[var(--primary)]">
+                          {lead.phone}
+                        </a>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="td py-1.5">
+                      <StatusPicker
+                        lead={lead}
+                        statuses={statuses}
+                        setStatuses={setStatuses}
+                        onStatus={(status) => onStatus(lead, status)}
+                        onCallback={(on, time) =>
+                          onPatch(lead, { callbackOn: on, callbackTime: time }, { callback_on: on, callback_time: time })
+                        }
+                        onError={onError}
+                      />
+                    </td>
+                    <td className="td py-1.5">
+                      <CallsButton lead={lead} open={open} onClick={() => toggle(lead.id)} />
+                    </td>
+                    <td className="td py-1.5">
+                      <div className="flex items-center gap-2">
+                        <FormAnswers answers={lead.answers} />
+                        <div className="min-w-0 flex-1">
+                          <LastCall lead={lead} />
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="td whitespace-nowrap py-1.5 text-xs tabular-nums text-[var(--muted)]">
-                    {lead.enteredAt}
-                  </td>
-                  <td className="td py-1.5">
-                    <button
-                      type="button"
-                      className="btn-secondary h-7 whitespace-nowrap px-2.5 text-[12.5px]"
-                      onClick={() => onRegister(lead)}
-                    >
-                      ✓ נרשם
-                    </button>
-                  </td>
-                </tr>
+                    </td>
+                    <td className="td whitespace-nowrap py-1.5 text-xs tabular-nums text-[var(--muted)]">
+                      {lead.enteredAt}
+                    </td>
+                    <td className="td py-1.5">
+                      <button
+                        type="button"
+                        className="btn-secondary h-7 whitespace-nowrap px-2.5 text-[12.5px]"
+                        onClick={() => onRegister(lead)}
+                      >
+                        ✓ נרשם
+                      </button>
+                    </td>
+                  </tr>
+                  {open && (
+                    <tr className="border-b border-[var(--border)] last:border-0" style={{ background: rowBg }}>
+                      <td colSpan={7} className="px-4 pt-0 pb-3" style={{ boxShadow: edge }}>
+                        <CallLog lead={lead} calls={calls} onPatch={onPatch} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
       <p className="hidden text-xs text-[var(--subtle)] md:block">
-        כל שינוי נשמר מיד. ״נרשם״ מעביר את הליד ללשונית הנרשמים, יחד עם המידע שנאסף עליו, ועוצר את מסע
-        המתעניינים שלו.
+        כל שינוי נשמר מיד. לחיצה על עמודת ״שיחות״ פותחת את היומן: כל סיכום נשמר כשיחה חדשה עם התאריך והשעה.
+        ״נרשם״ מעביר את הליד ללשונית הנרשמים, יחד עם המידע שנאסף עליו, ועוצר את מסע המתעניינים שלו.
       </p>
+    </div>
+  );
+}
+
+// ── יומן השיחות ─────────────────────────────────────────────────────────────
+
+const ISRAEL_TZ = "Asia/Jerusalem";
+
+/** "5.12 · 14:20" בשעון ישראל — כמו "נכנס", כדי שהשניים ייקראו אותו דבר. */
+function callWhen(iso: string): string {
+  const date = new Date(iso);
+  const day = new Intl.DateTimeFormat("he-IL", { day: "numeric", month: "numeric", timeZone: ISRAEL_TZ }).format(date);
+  const time = new Intl.DateTimeFormat("he-IL", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: ISRAEL_TZ,
+  }).format(date);
+  return `${day} · ${time}`;
+}
+
+/** "היום" / "אתמול" / "לפני 3 ימים" — לפי ימי לוח בישראל, לא לפי 24 שעות. */
+function callAgo(iso: string, now: Date): string {
+  const dayKey = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: ISRAEL_TZ }).format(d);
+  const days = Math.round((Date.parse(dayKey(now)) - Date.parse(dayKey(new Date(iso)))) / 86_400_000);
+  if (days <= 0) return "היום";
+  if (days === 1) return "אתמול";
+  if (days === 2) return "לפני יומיים";
+  return `לפני ${days} ימים`;
+}
+
+function callsCount(n: number): string {
+  if (n === 0) return "אין שיחות";
+  if (n === 1) return "שיחה אחת";
+  return `${n} שיחות`;
+}
+
+/** התא של עמודת "שיחות": כמה, ומתי האחרונה. הלחיצה עליו פותחת את היומן. */
+function CallsButton({ lead, open, onClick }: { lead: BoardLead; open: boolean; onClick: () => void }) {
+  const last = lead.calls.at(-1);
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onClick}
+      className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-start transition-colors hover:border-[var(--primary)]"
+      style={
+        open
+          ? { borderColor: "var(--primary)", background: "var(--primary-soft)" }
+          : { borderColor: "var(--border-strong)", background: "var(--surface)" }
+      }
+    >
+      <span className="flex min-w-0 flex-col">
+        <span className="text-sm text-[var(--foreground)]">{callsCount(lead.calls.length)}</span>
+        <span className="truncate text-xs text-[var(--muted)]" suppressHydrationWarning>
+          {last ? `אחרונה ${callAgo(last.at, new Date())}` : "עוד לא התקשרת"}
+        </span>
+      </span>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 12 12"
+        className={`h-3 w-3 shrink-0 text-[var(--primary)] transition-transform ${open ? "rotate-180" : ""}`}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M2.5 4.5 6 8l3.5-3.5" />
+      </svg>
+    </button>
+  );
+}
+
+function CallTag({ answered }: { answered: boolean }) {
+  return (
+    <span
+      className="whitespace-nowrap rounded-full px-2 py-px text-[11.5px] font-semibold"
+      style={
+        answered
+          ? { background: "var(--ok-soft)", color: "var(--ok)" }
+          : { background: "var(--warn-soft)", color: "var(--warn)" }
+      }
+    >
+      {answered ? "ענה" : "לא ענה"}
+    </span>
+  );
+}
+
+/** עמודת "מידע": השיחה האחרונה. בלי שיחות — המידע מלפני היומן. */
+function LastCall({ lead }: { lead: BoardLead }) {
+  const last = lead.calls.at(-1);
+  if (!last) {
+    return (
+      <p className="line-clamp-2 px-2 text-sm leading-snug text-[var(--muted)]">
+        {lead.notes || <span className="text-[var(--subtle)]">—</span>}
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 px-2">
+      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--muted)]">
+        <span className="whitespace-nowrap tabular-nums">
+          שיחה {lead.calls.length} · {callWhen(last.at)}
+        </span>
+        <CallTag answered={last.answered} />
+      </span>
+      {last.note && <p className="line-clamp-2 text-sm leading-snug">{last.note}</p>}
+    </div>
+  );
+}
+
+/**
+ * היומן הפתוח: כל השיחות, החדשה למעלה, ותיבה לשיחה הבאה. כל שמירה מוסיפה
+ * שיחה ולא דורסת את הקודמות. "לא ענה" נרשם בלחיצה אחת, בלי לכתוב.
+ */
+function CallLog({
+  lead,
+  calls,
+  onPatch,
+}: {
+  lead: BoardLead;
+  calls: CallsApi;
+  onPatch: (lead: BoardLead, patch: Partial<BoardLead>, server: LeadPatch) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const next = lead.calls.length + 1;
+  const now = new Date();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${Math.max(el.scrollHeight, 88)}px`;
+    }
+  }, [draft]);
+
+  function save(answered: boolean) {
+    if (answered && !draft.trim()) return;
+    calls.onAdd(lead, answered, draft);
+    setDraft("");
+  }
+
+  return (
+    <div className="grid gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] md:gap-6">
+      <div className="flex min-w-0 flex-col">
+        <span className="mb-2 text-xs font-semibold text-[var(--muted)]">
+          {lead.calls.length ? "יומן שיחות · החדשה למעלה" : "יומן שיחות"}
+        </span>
+        {!lead.calls.length && (
+          <p className="py-1 text-sm text-[var(--subtle)]">עוד אין שיחות. השיחה הראשונה שתשמור תופיע כאן כ״שיחה 1״.</p>
+        )}
+        <ol className="flex flex-col">
+          {lead.calls
+            .map((call, i) => ({ call, number: i + 1 }))
+            .reverse()
+            .map(({ call, number }) => (
+              <li key={call.id} className="flex gap-3">
+                <div className="flex flex-col items-center">
+                  <span
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums"
+                    style={
+                      call.answered
+                        ? { background: "var(--primary-soft)", color: "var(--primary)" }
+                        : { background: "var(--surface-sunken)", color: "var(--muted)" }
+                    }
+                  >
+                    {number}
+                  </span>
+                  <span className="min-h-2 w-0.5 flex-1 bg-[var(--border)]" />
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 pb-3">
+                  <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <b>שיחה {number}</b>
+                    <span className="tabular-nums text-[var(--muted)]">{callWhen(call.at)}</span>
+                    <CallTag answered={call.answered} />
+                    <span className="text-xs text-[var(--subtle)]" suppressHydrationWarning>
+                      {callAgo(call.at, now)}
+                    </span>
+                  </div>
+                  <div className="-mx-2">
+                    <NotesCell
+                      value={call.note}
+                      placeholder={call.answered ? "מה עלה בשיחה…" : "+ הערה"}
+                      onSave={(note) => calls.onEdit(lead, call, note)}
+                    />
+                  </div>
+                </div>
+              </li>
+            ))}
+        </ol>
+        {lead.notes && (
+          <div className="mt-1 border-t border-[var(--border)] pt-2">
+            <span className="text-xs font-semibold text-[var(--muted)]">מידע מלפני היומן</span>
+            <div className="-mx-2">
+              <NotesCell
+                value={lead.notes}
+                placeholder="מידע…"
+                onSave={(notes) => onPatch(lead, { notes }, { notes })}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2.5 border-[var(--border)] md:border-s md:ps-6">
+        <label htmlFor={`call-${lead.id}`} className="text-[13px] font-semibold">
+          שיחה {next} <span className="font-normal text-[var(--muted)]">· התאריך והשעה נרשמים לבד</span>
+        </label>
+        <textarea
+          id={`call-${lead.id}`}
+          ref={ref}
+          value={draft}
+          disabled={calls.missing}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              save(true);
+            }
+          }}
+          placeholder="מה עלה בשיחה…"
+          className="input min-h-[88px] resize-none overflow-hidden leading-normal"
+        />
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="btn-primary h-11 flex-1 justify-center md:flex-none md:px-5"
+            disabled={calls.missing || !draft.trim()}
+            onClick={() => save(true)}
+          >
+            שמור סיכום
+          </button>
+          <button
+            type="button"
+            className="btn-secondary h-11 flex-1 justify-center md:flex-none md:px-4"
+            style={{ color: "var(--warn)" }}
+            disabled={calls.missing}
+            onClick={() => save(false)}
+          >
+            לא ענה
+          </button>
+        </div>
+        <p className="text-xs leading-relaxed text-[var(--subtle)]">
+          ״לא ענה״ רושם שיחה בלי שצריך לכתוב כלום. כל שמירה מוסיפה שיחה חדשה ולא דורסת את הקודמות.
+        </p>
+      </div>
     </div>
   );
 }
@@ -514,6 +854,9 @@ function LeadCard({
   onPatch,
   onRegister,
   onError,
+  calls,
+  open,
+  onToggle,
 }: {
   lead: BoardLead;
   statuses: LeadStatus[];
@@ -522,6 +865,9 @@ function LeadCard({
   onPatch: (lead: BoardLead, patch: Partial<BoardLead>, server: LeadPatch) => void;
   onRegister: (lead: BoardLead) => void;
   onError: (text: string) => void;
+  calls: CallsApi;
+  open: boolean;
+  onToggle: () => void;
 }) {
   const tone = toneOf(statuses, lead.status);
   const hue = tone ? ROW_HUE[tone] : null;
@@ -574,13 +920,20 @@ function LeadCard({
         </div>
       )}
 
-      <div className="-mx-2 mt-1.5">
-        <NotesCell
-          value={lead.notes}
-          placeholder="+ הערה"
-          onSave={(notes) => onPatch(lead, { notes }, { notes })}
-        />
+      <div className="mt-2">
+        <CallsButton lead={lead} open={open} onClick={onToggle} />
       </div>
+      {open ? (
+        <div className="-mx-1 mt-2">
+          <CallLog lead={lead} calls={calls} onPatch={onPatch} />
+        </div>
+      ) : (
+        (lead.calls.length > 0 || lead.notes) && (
+          <div className="-mx-2 mt-1.5">
+            <LastCall lead={lead} />
+          </div>
+        )
+      )}
 
       <div className="mt-2 flex gap-2">
         {lead.phone && (

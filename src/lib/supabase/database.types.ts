@@ -1224,6 +1224,21 @@ export type Database = {
         Relationships: Relationships;
       };
 
+      lead_calls: {
+        Row: {
+          id: string;
+          registration_id: string;
+          answered: boolean;
+          note: string | null;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["lead_calls"]["Row"]> & {
+          registration_id: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["lead_calls"]["Row"]>;
+        Relationships: Relationships;
+      };
+
       lead_statuses: {
         Row: {
           label: string;

@@ -121,6 +121,68 @@ async function stopEventJourneys(eventId: string, contactId: string): Promise<vo
   if (stopError) throw new Error(stopError.message);
 }
 
+// ── יומן השיחות (0064) ─────────────────────────────────────────────────────
+
+const CALLS_HINT =
+  "יומן השיחות עוד לא קיים. יש להריץ את supabase/migrations/0064_lead_calls.sql ב-SQL editor של Supabase.";
+
+function explainCalls(error: { code?: string; message: string }): string {
+  return ["42P01", "PGRST205"].includes(error.code ?? "") ? CALLS_HINT : error.message;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * שיחה חדשה ביומן. המזהה נוצר בדפדפן: השורה מוצגת מיד, ובלי לחכות לתשובה
+ * אפשר כבר לבטל אותה או לתקן את הטקסט שלה. התאריך והשעה נרשמים כאן.
+ */
+export async function addLeadCallAction(
+  callId: string,
+  registrationId: string,
+  eventId: string,
+  answered: boolean,
+  note: string
+): Promise<ActionResult> {
+  return toResult(async () => {
+    await verifyTeamMember();
+    if (!UUID_RE.test(callId) || !registrationId) throw new Error("חסר מזהה השיחה");
+    const body = text(note, 4000);
+    if (answered && !body) throw new Error("צריך לכתוב מה עלה בשיחה");
+
+    const { error } = await supabaseAdmin()
+      .from("lead_calls")
+      .insert({ id: callId, registration_id: registrationId, answered, note: body });
+    if (error) throw new Error(explainCalls(error));
+
+    revalidatePath(`/events/${eventId}`);
+  });
+}
+
+/** תיקון הטקסט של שיחה שכבר נרשמה. התאריך שלה לא זז. */
+export async function updateLeadCallAction(callId: string, eventId: string, note: string): Promise<ActionResult> {
+  return toResult(async () => {
+    await verifyTeamMember();
+    if (!UUID_RE.test(callId)) throw new Error("חסר מזהה השיחה");
+    const { error } = await supabaseAdmin()
+      .from("lead_calls")
+      .update({ note: text(note, 4000) })
+      .eq("id", callId);
+    if (error) throw new Error(explainCalls(error));
+    revalidatePath(`/events/${eventId}`);
+  });
+}
+
+/** מחיקת שיחה — ה"ביטול" שאחרי שמירה, למשל "לא ענה" שנלחץ בטעות. */
+export async function deleteLeadCallAction(callId: string, eventId: string): Promise<ActionResult> {
+  return toResult(async () => {
+    await verifyTeamMember();
+    if (!UUID_RE.test(callId)) throw new Error("חסר מזהה השיחה");
+    const { error } = await supabaseAdmin().from("lead_calls").delete().eq("id", callId);
+    if (error) throw new Error(explainCalls(error));
+    revalidatePath(`/events/${eventId}`);
+  });
+}
+
 // ── נרשם ───────────────────────────────────────────────────────────────────
 
 function readAmount(value: unknown): number | null {
