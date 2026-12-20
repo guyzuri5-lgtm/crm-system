@@ -338,12 +338,13 @@ export type CourseCustomField = EventCustomField;
  * הטיפוס קיים בקוד ולא כאילוץ במסד (ראו הערה במיגרציה): הוא נועד לתפוס שגיאת
  * הקלדה בכתיבה, לא למנוע קליטה של payload שהגיע ממקור חדש.
  */
-export const WEBHOOK_SOURCES = ["meta", "grow"] as const;
+export const WEBHOOK_SOURCES = ["meta", "grow", "instagram"] as const;
 export type WebhookSource = (typeof WEBHOOK_SOURCES)[number];
 
 export const WEBHOOK_SOURCE_LABELS: Record<WebhookSource, string> = {
   meta: "לידים ממטא",
   grow: "תשלומים מגרואו",
+  instagram: "הודעות אינסטגרם",
 };
 
 /** לאן טופס של מטא מפנה: אירוע או קורס. */
@@ -1221,6 +1222,49 @@ export type Database = {
           auth: string;
         };
         Update: Partial<Database["public"]["Tables"]["push_subscriptions"]["Row"]>;
+        Relationships: Relationships;
+      };
+
+      // ── נוספו ב-0065_instagram_dm.sql ─────────────────────────────────
+      ig_threads: {
+        Row: {
+          igsid: string;
+          username: string | null;
+          name: string | null;
+          profile_pic: string | null;
+          profile_fetched_at: string | null;
+          last_message_at: string | null;
+          last_preview: string | null;
+          last_inbound_at: string | null;
+          unread_count: number;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["ig_threads"]["Row"]> & { igsid: string };
+        Update: Partial<Database["public"]["Tables"]["ig_threads"]["Row"]>;
+        Relationships: Relationships;
+      };
+
+      ig_messages: {
+        Row: {
+          id: string;
+          mid: string;
+          igsid: string;
+          direction: "in" | "out";
+          kind: string;
+          text: string | null;
+          story_url: string | null;
+          media_url: string | null;
+          sent_at: string;
+          raw: unknown;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["ig_messages"]["Row"]> & {
+          mid: string;
+          igsid: string;
+          direction: "in" | "out";
+          sent_at: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["ig_messages"]["Row"]>;
         Relationships: Relationships;
       };
 

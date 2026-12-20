@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { IgUnreadBadge } from "@/components/ig-unread-badge";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -36,6 +37,7 @@ type IconName =
   | "school"
   | "settings"
   | "chat"
+  | "instagram"
   | "film"
   | "menu"
   | "close";
@@ -99,6 +101,13 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   ),
   chat: (
     <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z" />
+  ),
+  instagram: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="5" />
+      <circle cx="12" cy="12" r="4" />
+      <path d="M17.5 6.5h.01" />
+    </>
   ),
   film: (
     <>
@@ -261,6 +270,7 @@ const GROUPS: NavGroup[] = [
  */
 const SYSTEM: { href: string; label: string; icon: IconName }[] = [
   { href: "/whatsapp", label: "וואטסאפ", icon: "chat" },
+  { href: "/instagram", label: "אינסטגרם", icon: "instagram" },
   { href: "/settings", label: "הגדרות", icon: "settings" },
 ];
 
@@ -463,6 +473,7 @@ export function DashboardShell({
                 <Icon name={item.icon} />
               </span>
               {item.label}
+              {item.href === "/instagram" && <IgUnreadBadge />}
             </Link>
           );
         })}
