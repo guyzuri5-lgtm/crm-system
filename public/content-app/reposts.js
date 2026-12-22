@@ -9,7 +9,7 @@
   if (!form) return;
 
   var $ = function (id) { return document.getElementById(id); };
-  var thrEl = $("rpThr"), afterEl = $("rpAfter"), unitEl = $("rpUnit"), repEl = $("rpRep");
+  var thrEl = $("rpThr"), afterEl = $("rpAfter"), unitEl = $("rpUnit"), repEl = $("rpRep"), minEl = $("rpMin");
   var saveEl = $("rpSave"), resetEl = $("rpReset"), statusEl = $("rpStatus"), errorEl = $("rpError");
   var sentenceEl = $("rpSentence"), listEl = $("rpList"), countEl = $("rpCount");
   var MAX_AFTER = { days: 365, weeks: 52, months: 12 };
@@ -30,7 +30,7 @@
   }
 
   function draft() {
-    return { threshold: thrEl.value.trim(), after: afterEl.value.trim(), unit: unitEl.value, repeatThreshold: repEl.value.trim() };
+    return { threshold: thrEl.value.trim(), after: afterEl.value.trim(), unit: unitEl.value, repeatThreshold: repEl.value.trim(), minPosts: minEl.value.trim() };
   }
 
   // אותה בדיקה כמו normalizeRepostRules בשרת, אבל מסבירה במקום לתקן בשקט
@@ -40,17 +40,18 @@
     if (!/^\d+$/.test(d.threshold) || thr < 100) return { field: thrEl, text: "הסף צריך להיות מספר שלם, 100 צפיות לפחות." };
     if (!/^\d+$/.test(d.after) || after < 1 || after > max) return { field: afterEl, text: "הזמן עד ההעלאה צריך להיות בין 1 ל-" + max + " " + (d.unit === "months" ? "חודשים" : d.unit === "weeks" ? "שבועות" : "ימים") + "." };
     if (!/^\d+$/.test(d.repeatThreshold) || rep < thr) return { field: repEl, text: "הסף להעלאה נוספת צריך להיות לפחות כמו הסף הראשון (" + fmt(thr) + ")." };
+    if (!/^\d+$/.test(d.minPosts) || Number(d.minPosts) > 1000) return { field: minEl, text: "מספר פיסות התוכן צריך להיות מספר שלם בין 0 ל-1,000." };
     return null;
   }
 
   function same(d, s) {
-    return s && Number(d.threshold) === s.threshold && Number(d.after) === s.after && d.unit === s.unit && Number(d.repeatThreshold) === s.repeatThreshold;
+    return s && Number(d.threshold) === s.threshold && Number(d.after) === s.after && d.unit === s.unit && Number(d.repeatThreshold) === s.repeatThreshold && Number(d.minPosts) === s.minPosts;
   }
 
   function update() {
     var d = draft();
     var err = check(d);
-    [thrEl, afterEl, repEl].forEach(function (f) { f.removeAttribute("aria-invalid"); });
+    [thrEl, afterEl, repEl, minEl].forEach(function (f) { f.removeAttribute("aria-invalid"); });
     afterEl.max = String(MAX_AFTER[d.unit] || 12);
     if (err) {
       err.field.setAttribute("aria-invalid", "true");
@@ -60,7 +61,7 @@
     } else {
       errorEl.hidden = true;
       sentenceEl.textContent = "ריל שעובר " + fmt(d.threshold) + " צפיות יעלה שוב " + unitWord(Number(d.after), d.unit) +
-        " אחרי שעלה, באותה שעה. אם גם ההעלאה החוזרת תעבור " + fmt(d.repeatThreshold) + " צפיות, הוא יעלה פעם נוספת.";
+        " אחרי שעלה, באותה שעה" + (Number(d.minPosts) ? ", ורק אם פורסמו מאז לפחות " + fmt(d.minPosts) + " פיסות תוכן" : "") + ". אם גם ההעלאה החוזרת תעבור " + fmt(d.repeatThreshold) + " צפיות, הוא יעלה פעם נוספת.";
     }
     var dirty = !same(d, saved);
     saveEl.disabled = busy || !dirty || Boolean(err);
@@ -72,6 +73,7 @@
     afterEl.value = String(r.after);
     unitEl.value = r.unit;
     repEl.value = String(r.repeatThreshold);
+    minEl.value = String(r.minPosts);
     update();
   }
 
@@ -86,7 +88,7 @@
     if (!items.length) {
       var e = document.createElement("li");
       e.className = "rp-empty";
-      e.textContent = "אין כרגע העלאות חוזרות שמחכות. כשריל יעבור את הסף, הוא ייכנס לכאן ולגאנט.";
+      e.textContent = "אין כרגע העלאות חוזרות שמחכות. כשריל יעמוד בכל התנאים, הוא ייכנס לכאן ולגאנט.";
       listEl.appendChild(e);
       return;
     }
@@ -119,6 +121,34 @@
     });
   }
 
+  // עברו את סף הצפיות, אבל עוד לא עבר הזמן או שעוד לא פורסמו מספיק פיסות תוכן מאז
+  function renderWaiting(items, rules) {
+    var box = $("rpWait");
+    box.innerHTML = "";
+    $("rpWaitCount").textContent = items.length ? items.length + " רילז" : "";
+    if (!items.length) {
+      var e = document.createElement("li");
+      e.className = "rp-empty";
+      e.textContent = "אין כרגע רילז שמחכים. הרשימה מתעדכנת פעם ביום.";
+      box.appendChild(e);
+      return;
+    }
+    items.forEach(function (it) {
+      var li = document.createElement("li");
+      li.className = "rp-item";
+      var what = document.createElement("span");
+      what.className = "rp-what";
+      var t = document.createElement("b");
+      t.textContent = it.title || "ללא כותרת";
+      var f = document.createElement("span");
+      f.textContent = [fmt(it.views) + " צפיות", "לא לפני " + dmy(it.dueDate),
+        rules.minPosts ? "פורסמו מאז " + it.since + " מתוך " + rules.minPosts : null].filter(Boolean).join(" · ");
+      what.appendChild(t); what.appendChild(f);
+      li.appendChild(what);
+      box.appendChild(li);
+    });
+  }
+
   function load() {
     if (busy) return;
     fetch("/api/content/reposts", { cache: "no-store" })
@@ -129,11 +159,12 @@
         // לא דורסים מה שגיא באמצע להקליד
         if (!form.contains(document.activeElement)) fill(saved); else update();
         renderList(j.upcoming || []);
+        renderWaiting(j.waiting || [], j.rules);
       })
       .catch(function () { setStatus("לא הצלחתי לטעון את הכללים. נסה לרענן את העמוד.", true); });
   }
 
-  [thrEl, afterEl, repEl].forEach(function (f) { f.addEventListener("input", function () { setStatus(""); update(); }); });
+  [thrEl, afterEl, repEl, minEl].forEach(function (f) { f.addEventListener("input", function () { setStatus(""); update(); }); });
   unitEl.addEventListener("change", function () { setStatus(""); update(); });
 
   resetEl.addEventListener("click", function () {
@@ -153,7 +184,7 @@
     fetch("/api/content/settings", {
       method: "PATCH",
       headers: { "content-type": "application/json", "X-Gantt": "1" },
-      body: JSON.stringify({ reposts: { threshold: Number(d.threshold), after: Number(d.after), unit: d.unit, repeatThreshold: Number(d.repeatThreshold) } })
+      body: JSON.stringify({ reposts: { threshold: Number(d.threshold), after: Number(d.after), unit: d.unit, repeatThreshold: Number(d.repeatThreshold), minPosts: Number(d.minPosts) } })
     })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (s) {

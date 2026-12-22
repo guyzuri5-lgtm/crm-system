@@ -564,6 +564,11 @@
             <p class="rp-help" id="rpAfterHelp">נספר מהיום שבו הריל עלה במקור, לא מהיום שבו עבר את הסף.</p>
           </div>
           <div class="rp-row">
+            <label for="rpMin">ורק אם מאז פורסמו לפחות</label>
+            <div class="rp-in"><input id="rpMin" name="minPosts" type="number" inputmode="numeric" min="0" max="1000" step="1" aria-describedby="rpMinHelp"><span>פיסות תוכן</span></div>
+            <p class="rp-help" id="rpMinHelp">נספרים כל הסרטונים שפורסמו מהגאנט, גם העלאות חוזרות. סטוריז לא נספרים. עד אז הריל מחכה, ולא נכנס לגאנט.</p>
+          </div>
+          <div class="rp-row">
             <label for="rpRep">העלאה חוזרת עולה פעם נוספת רק אם עברה</label>
             <div class="rp-in"><input id="rpRep" name="repeatThreshold" type="number" inputmode="numeric" min="100" step="100" aria-describedby="rpRepHelp"><span>צפיות</span></div>
             <p class="rp-help" id="rpRepHelp">אחרי אותו זמן. כל העלאה מולידה לכל היותר העלאה חוזרת אחת.</p>
@@ -583,6 +588,11 @@
             <span class="rp-count" id="rpCount"></span>
           </div>
           <ul class="rp-list" id="rpList" aria-labelledby="rpListTitle"></ul>
+          <div class="rp-side-head">
+            <h3 class="rp-h3" id="rpWaitTitle">עברו את הסף ומחכים</h3>
+            <span class="rp-count" id="rpWaitCount"></span>
+          </div>
+          <ul class="rp-list" id="rpWait" aria-labelledby="rpWaitTitle"></ul>
         </div>
       </div>
     </section>

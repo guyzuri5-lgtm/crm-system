@@ -3,16 +3,19 @@
  * ב-tests/content/reposts.test.mjs. המנוע ב-src/lib/content/reposts.ts.
  *
  *  - סרטון שעבר `threshold` צפיות באינסטגרם עולה שוב `after` ימים/שבועות/חודשים אחרי
- *    העלייה המקורית, באותה שעה, לאותן רשתות (ברירת המחדל: 1000, חודשיים).
+ *    העלייה המקורית, באותה שעה, לאותן רשתות (ברירת המחדל: 1000, 3 חודשים).
+ *  - ורק אחרי שמאז העלייה המקורית פורסמו עוד `minPosts` פיסות תוכן (גיא, 22.12.2026:
+ *    60, כולל העלאות חוזרות, בלי סטוריז). עד ששני התנאים מתקיימים היא לא נכנסת לגאנט.
  *  - העלאה חוזרת עולה שוב (אחרי אותו זמן) רק אם היא עצמה עברה `repeatThreshold` (2000).
  *  - כל העלאה מולידה לכל היותר העלאה חוזרת אחת.
  * גיא משנה את הכללים במסך ניתוח הרילז; הם נשמרים בהגדרות (content_meta 'settings').
  */
 
 export type RepostUnit = "days" | "weeks" | "months";
-export interface RepostRules { threshold: number; after: number; unit: RepostUnit; repeatThreshold: number }
+export interface RepostRules { threshold: number; after: number; unit: RepostUnit; repeatThreshold: number; minPosts: number }
 
-export const DEFAULT_REPOST_RULES: RepostRules = { threshold: 1000, after: 2, unit: "months", repeatThreshold: 2000 };
+export const DEFAULT_REPOST_RULES: RepostRules = { threshold: 1000, after: 3, unit: "months", repeatThreshold: 2000, minPosts: 60 };
+export const MAX_MIN_POSTS = 1000;
 export const MAX_AFTER: Record<RepostUnit, number> = { days: 365, weeks: 52, months: 12 };
 const MIN_THRESHOLD = 100;
 const MAX_THRESHOLD = 10_000_000;
@@ -31,6 +34,8 @@ export function normalizeRepostRules(r: Partial<Record<keyof RepostRules, unknow
     after: int(r?.after, d.after, 1, MAX_AFTER[unit]),
     unit,
     repeatThreshold: Math.max(threshold, int(r?.repeatThreshold, d.repeatThreshold, MIN_THRESHOLD, MAX_THRESHOLD)),
+    // שדה שחסר (הגדרות ישנות, או גאנט שנפתח לפני העדכון) הוא ברירת המחדל, לא 0
+    minPosts: r?.minPosts == null || r.minPosts === "" ? d.minPosts : int(r.minPosts, d.minPosts, 0, MAX_MIN_POSTS),
   };
 }
 
@@ -80,6 +85,17 @@ export function repostSlot(published: string, now: { date: string; time: string 
   // גם היום עצמו נדחה למחר: שעה קרובה מדי לא תספיק להיתזמן
   if (date <= now.date) date = shiftDays(now.date, 1);
   return { date, time };
+}
+
+/**
+ * האם הגיע הזמן של ההעלאה החוזרת: שני התנאים יחד. `published` הוא מתי המקור עלה,
+ * `allPublished` — מתי עלתה כל פיסת תוכן (YYYY-MM-DDTHH:MM). המקור עצמו לא נספר.
+ */
+export function repostReady(published: string, allPublished: string[], today: string, rules: RepostRules = DEFAULT_REPOST_RULES) {
+  const at = published.replace(" ", "T").slice(0, 16);
+  const dueDate = addAfter(at.slice(0, 10), rules.after, rules.unit);
+  const since = allPublished.filter((p) => p.replace(" ", "T").slice(0, 16) > at).length;
+  return { ready: today >= dueDate && since >= rules.minPosts, dueDate, since };
 }
 
 /**

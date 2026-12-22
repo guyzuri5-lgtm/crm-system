@@ -7,7 +7,7 @@ import { boardWrite } from "./intake";
 import { readIg } from "./ig/refresh";
 import { hoursUntil, localNow, LOCK_HOURS } from "./pure/autoplan";
 import { normPermalink } from "./pure/pieces";
-import { freeRepostDay, normalizeRepostRules, qualifies, repostData, repostSlot, spaceReposts } from "./pure/reposts";
+import { freeRepostDay, normalizeRepostRules, qualifies, repostData, repostReady, repostSlot, spaceReposts } from "./pure/reposts";
 import { reschedulePost } from "./publishing";
 import { writesEnabled } from "./zernio";
 
@@ -33,6 +33,8 @@ export interface RepostReport {
   /** העלאות חוזרות שזזו קדימה כי היו קרובות מדי לאחרת (REPOST_GAP_DAYS) */
   spaced: { id: string; title: string; from: string; to: string }[];
   skipped: { from: string; title: string; reason: string }[];
+  /** עברו את סף הצפיות ומחכים לזמן או למספר הפוסטים (repostReady) */
+  waiting: { from: string; title: string; views: number; dueDate: string; since: number }[];
 }
 
 function viewsLookup(posts: any[]) {
@@ -69,7 +71,7 @@ async function allItems() {
 }
 
 export async function runReposts(log: (m: string) => void = () => {}, opts: { dry?: boolean } = {}): Promise<RepostReport> {
-  const report: RepostReport = { at: Date.now() / 1000, created: [], spaced: [], skipped: [] };
+  const report: RepostReport = { at: Date.now() / 1000, created: [], spaced: [], skipped: [], waiting: [] };
   const { posts } = await readIg();
   if (!posts.length) return report;
   const viewsOf = viewsLookup(posts);
@@ -91,6 +93,14 @@ export async function runReposts(log: (m: string) => void = () => {}, opts: { dr
   const igTargets = new Map((must(await contentDb().from("content_targets").select("item_id, platform_post_id, permalink, status")
     .eq("platform", "instagram").in("status", DONE), "ig targets") as any[]).map((t) => [t.item_id, t]));
 
+  // כל מה שפורסם, כולל העלאות חוזרות ופוסטים שנמחקו מהגאנט אחרי שעלו; סטורי לא נספר
+  const stories = new Set(items.filter((r) => r.data?.format === "story").map((r) => r.id));
+  const allPublished = [...pubs.values()].filter((p) => p.scheduled_for && !stories.has(p.item_id)).map((p) => String(p.scheduled_for));
+
+  // המקור הוותיק ראשון: כשכמה מבשילים יחד, הוא מקבל את היום הפנוי הקרוב
+  const publishedAt = (id: string) => String(pubs.get(id)?.scheduled_for || "");
+  live.sort((a, b) => publishedAt(a.id).localeCompare(publishedAt(b.id)));
+
   for (const r of live) {
     const pub = pubs.get(r.id);
     const target = igTargets.get(r.id);
@@ -105,6 +115,11 @@ export async function runReposts(log: (m: string) => void = () => {}, opts: { dr
     const published = String(pub.scheduled_for || (r.data.date ? `${r.data.date}T${r.data.time || "18:00"}` : ""));
     const natural = repostSlot(published, now, rules);
     if (!natural) { skip("אין תאריך העלאה למקור"); continue; }
+    const wait = repostReady(published, allPublished, now.date, rules);
+    if (!wait.ready) {
+      report.waiting.push({ from: r.id, title, views: Number(post.views), dueDate: wait.dueDate, since: wait.since });
+      continue;
+    }
     // לא צמוד להעלאה חוזרת אחרת: היום הפנוי הראשון מהיום שלו והלאה
     const slot = { ...natural, date: freeRepostDay(natural.date, taken) };
 
@@ -161,6 +176,8 @@ export async function runReposts(log: (m: string) => void = () => {}, opts: { dr
     log(`repost: '${title}' (${post.views} views) → ${slot.date} ${slot.time}`);
   }
 
+  report.waiting.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  if (!opts.dry) await setMeta("reposts_waiting", report.waiting);
   if (!opts.dry && (report.created.length || report.spaced.length || report.skipped.length)) await setMeta("reposts_last", report);
   return report;
 }

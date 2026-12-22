@@ -113,7 +113,7 @@ const routes: [string, string, Handler][] = [
     if ("autoSchedule" in patch) await contentDb().from("content_audit_log").insert({ actor: "ui", action: `autoSchedule -> ${patch.autoSchedule}`, ok: true });
     if ("reposts" in patch) {
       const r = patch.reposts as ReturnType<typeof normalizeRepostRules>;
-      await contentDb().from("content_audit_log").insert({ actor: "ui", action: `repost rules -> over ${r.threshold}, after ${r.after} ${r.unit}, repeat over ${r.repeatThreshold}`, ok: true });
+      await contentDb().from("content_audit_log").insert({ actor: "ui", action: `repost rules -> over ${r.threshold}, after ${r.after} ${r.unit}, repeat over ${r.repeatThreshold}, min posts ${r.minPosts}`, ok: true });
     }
     if ("autoplanDays" in patch) await contentDb().from("content_audit_log").insert({ actor: "ui", action: `autoplan rules -> ${patch.autoplanDays} days, max ${patch.autoplanMaxPerDay || "none"}, ${(patch.autoplanTimes as string[]).join(" ")}`, ok: true });
     return json(s);
@@ -131,7 +131,7 @@ const routes: [string, string, Handler][] = [
       .map((r) => ({ id: r.id, title: r.data.title, date: r.data.date, time: r.data.time, views: r.data.repost.views ?? null,
         publishedAt: r.data.repost.publishedAt ?? null, generation: r.data.repost.generation ?? 1, status: st.get(r.id) || null }))
       .sort((a, b) => `${a.date || "9"} ${a.time}`.localeCompare(`${b.date || "9"} ${b.time}`));
-    return json({ rules: normalizeRepostRules(settings.reposts), upcoming, last: await getMeta("reposts_last") });
+    return json({ rules: normalizeRepostRules(settings.reposts), upcoming, waiting: (await getMeta("reposts_waiting")) || [], last: await getMeta("reposts_last") });
   }],
   ["GET", "audit-log", async (req) => {
     const limit = Math.min(500, Number(req.nextUrl.searchParams.get("limit")) || 100);
