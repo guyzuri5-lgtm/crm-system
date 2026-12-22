@@ -308,3 +308,15 @@
 .auto-wait-kw { margin: 0; font-weight: 700; }
 .auto-wait-caption { margin: 0; font-size: 0.85rem; color: var(--ink-700, var(--ink-900)); white-space: pre-wrap; max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
 @media (max-width: 640px) { .auto-wait-viewer { flex-direction: column; } .auto-wait-video { width: 100%; max-height: 60vh; } }
+
+/* "מחכים לאישור תיאור" (captions.js) — אותו מבנה כמו "מחכים לאוטומציה", בצבע של המערכת */
+.caption-wait { border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); padding: 10px 12px; margin: 0 0 12px; }
+.caption-wait[hidden] { display: none; }
+.caption-wait-card { width: 340px; align-items: flex-start; cursor: default; }
+.caption-wait-card .ready-body { flex: 1; min-width: 0; }
+.caption-wait-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; font-size: 0.78rem; line-height: 1.45; color: var(--ink-900); margin-top: 4px; }
+.caption-review { width: 100%; min-height: 180px; }
+.caption-kind-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.caption-kind-row .field-label { margin: 0; }
+.caption-kind { width: auto; min-width: 130px; }
+@media (max-width: 640px) { .caption-wait-card { width: 100%; } }

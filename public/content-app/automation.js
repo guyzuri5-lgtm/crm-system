@@ -128,7 +128,7 @@
     // הרינדור הראשון של הלוח קורה לפני X.boot, ולכן window.GANTT ולא רק X.G
     var G = X.G || window.GANTT;
     if (!host || !G || !X.needsAutomation) return;
-    var list = G.state.items.filter(function (it) { return !it.date && it.intake && X.needsAutomation(it); })
+    var list = G.state.items.filter(function (it) { return !it.date && it.intake && X.needsAutomation(it) && !(X.needsCaption && X.needsCaption(it)); })
       .sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
     host.innerHTML = "";
     host.hidden = !list.length;

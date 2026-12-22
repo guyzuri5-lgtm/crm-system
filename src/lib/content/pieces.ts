@@ -182,6 +182,36 @@ export async function confirmVideo(b: Record<string, any>) {
   return { pieceNo, title: row.title, folderName };
 }
 
+/**
+ * סרטון מוכן שנזרק ל"מוכן לפרסום" בלי מסמך בדרייב: מקבל את המספר הבא באותה ספירה.
+ * המפתח של הקובץ נשמר ב-drive_doc_id (ייחודי) עם הקידומת "file:", ולכן ניסיון חוזר
+ * אחרי תשובה שאבדה ברשת מחזיר את אותו מספר ולא שורף מספר חדש.
+ */
+export async function createPieceForFile(b: Record<string, any>) {
+  const fileKey = String(b.fileKey || "").trim().slice(0, 300);
+  if (!fileKey) throw new Error("חסר fileKey");
+  const docId = `file:${fileKey}`;
+  const title = titleFromDocName(String(b.title || ""));
+  const find = async () =>
+    must(await contentDb().from("content_pieces").select("piece_no, title, video_folder").eq("drive_doc_id", docId).maybeSingle(), "file piece") as any;
+
+  let row = await find();
+  // המונה יכול לפגר אחרי מספר שנכנס ידנית משם של מסמך; כל ניסיון מקדם אותו
+  for (let i = 0; !row && i < 20; i++) {
+    const res = await contentDb().from("content_pieces")
+      .insert({ title, drive_doc_id: docId, drive_folder: "file", status: "filmed", filmed_at: nowIso() })
+      .select("piece_no, title, video_folder").single();
+    if (!res.error) row = res.data;
+    else if (/content_pieces_drive_doc_id_key/.test(res.error.message)) row = await find();
+    else if (!/content_pieces_pkey/.test(res.error.message)) must(res, "file piece insert");
+  }
+  if (!row) throw new Error("לא הצלחתי להקצות מספר לסרטון");
+  const folderName = row.video_folder || pieceName(row.piece_no, row.title);
+  if (!row.video_folder)
+    must(await contentDb().from("content_pieces").update({ video_folder: folderName, updated_at: nowIso() }).eq("piece_no", row.piece_no), "file piece folder");
+  return { pieceNo: row.piece_no, title: row.title, folderName };
+}
+
 /** פריטי גאנט שהגיעו מתיקייה ממוספרת ("dir:13- כותרת") → item_id בפיסה */
 export async function linkItems() {
   const items = must(await contentDb().from("content_items").select("id, data").is("deleted_at", null).not("data->intake", "is", null), "intake items") as any[];

@@ -7,7 +7,7 @@ import { boardWrite, bumpRevision } from "./intake";
 import { confirmAction } from "./actions";
 import { planSchedule, reschedulePost } from "./publishing";
 import { getAutomation, planLink, validate as validateAutomation } from "./automations";
-import { addDays, DEFAULT_TIME, guardVerdict, HORIZON_DAYS, hoursUntil, localNow, LOCK_HOURS, MIN_LEAD_MINUTES, normalizeRules, planLayout, wantsAutomation, type Movable, type Placed } from "./pure/autoplan";
+import { addDays, DEFAULT_TIME, guardVerdict, HORIZON_DAYS, hoursUntil, localNow, LOCK_HOURS, MIN_LEAD_MINUTES, needsCaption, normalizeRules, planLayout, wantsAutomation, type Movable, type Placed } from "./pure/autoplan";
 import { zonedToUtc } from "./pure/platforms";
 
 /**
@@ -156,14 +156,15 @@ export async function runAutoplan(alert: Alert, log: string[], deadline: number)
     const d = r.data;
     if (!d.date || d.date < from || d.format === "story" || !(d.intake || hasPost(r.id) || media.has(r.id))) continue;
     const auto = automated(r) || wantsAutomation(d);
-    if (canMove(r)) movable.push({ id: r.id, date: d.date, time: d.time, topic: d.topic, createdAt: d.createdAt, auto, needsAuto: needsAuto(r) });
-    else fixed.push({ id: r.id, date: d.date, time: d.time, topic: d.topic, auto });
+    if (canMove(r)) movable.push({ id: r.id, date: d.date, time: d.time, topic: d.topic, createdAt: d.createdAt, auto, needsAuto: needsAuto(r), kind: d.kind });
+    else fixed.push({ id: r.id, date: d.date, time: d.time, topic: d.topic, auto, kind: d.kind });
   }
   // סרטון שמבקש תגובות ועוד אין לו אוטומציה לא משתבץ בכלל (גיא, 22.11.2026): הוא
-  // מחכה בחלונית "מחכים לאוטומציה" שמעל הגאנט, ונכנס לכאן רק אחרי שגיא משייך לו אחת
+  // מחכה בחלונית "מחכים לאוטומציה" שמעל הגאנט, ונכנס לכאן רק אחרי שגיא משייך לו אחת.
+  // וכך גם סרטון שמחכה לאישור התיאור, בחלונית "מחכים לאישור תיאור" (22.12.2026)
   const pool = items
-    .filter((r) => r.data.intake && !r.data.date && media.has(r.id) && !hasPost(r.id) && !needsAuto(r))
-    .map((r) => ({ id: r.id, topic: r.data.topic, createdAt: r.data.createdAt,
+    .filter((r) => r.data.intake && !r.data.date && media.has(r.id) && !hasPost(r.id) && !needsAuto(r) && !needsCaption(r.data))
+    .map((r) => ({ id: r.id, kind: r.data.kind, topic: r.data.topic, createdAt: r.data.createdAt,
       auto: automated(r) || wantsAutomation(r.data), needsAuto: needsAuto(r) }));
   const layout = planLayout(fixed, movable, pool, now, rules);
   if (layout.place.length || layout.move.length) {
@@ -220,7 +221,7 @@ export async function runAutoplan(alert: Alert, log: string[], deadline: number)
   const nowMs = Date.now();
   const due = items.filter((r) => {
     const d = r.data;
-    if (!d.intake || !d.date || d.date > last || hasPost(r.id) || cancelledByGuy(r) || !media.has(r.id)) return false;
+    if (!d.intake || !d.date || needsCaption(d) || d.date > last || hasPost(r.id) || cancelledByGuy(r) || !media.has(r.id)) return false;
     const when = zonedToUtc(`${d.date}T${d.time || "18:00"}`, tz);
     return Boolean(when && when.getTime() - nowMs > (MIN_LEAD_MINUTES / 3) * 60_000);
   }).sort((a, b) => `${a.data.date}T${a.data.time}`.localeCompare(`${b.data.date}T${b.data.time}`));

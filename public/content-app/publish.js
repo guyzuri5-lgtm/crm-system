@@ -352,7 +352,14 @@
         var v = el("video", "pending-video"); v.src = vid.url; v.controls = true; v.playsInline = true; v.preload = "metadata";
         box.appendChild(v);
       } else box.appendChild(el("p", "pending-warn", "הסרטון עוד עולה ל-Zernio מהמחשב. רענן בעוד דקה."));
-      box.appendChild(coverView(it.cover));
+      if (it.cover || it.kind !== "silent") box.appendChild(coverView(it.cover));
+      // הסוג קובע את התזמון לסירוגין (pure/autoplan.ts, layoutKinds)
+      if (X.kindPicker) {
+        var kindRow = el("div", "caption-kind-row");
+        kindRow.appendChild(el("span", "field-label", "סוג הסרטון"));
+        kindRow.appendChild(X.kindPicker(it, function (k) { X.setKind(it, k, X.G); }));
+        box.appendChild(kindRow);
+      }
       var go = el("div", "pending-actions");
       go.appendChild(X.btn("אשר ותזמן", "btn-primary btn-small", function () { schedBtn.click(); }));
       box.appendChild(go);

@@ -519,6 +519,7 @@
   </header>
 
   <div class="calendar-wrap" id="calendarWrap">
+    <div class="caption-wait" id="captionWaitTray" hidden></div>
     <div class="auto-wait" id="autoWaitTray" hidden></div>
     <div class="ready-tray" id="readyTray"></div>
     <div class="weekday-row">
@@ -2385,8 +2386,10 @@ window.__startGantt = function (BOOT) {
     // סרטון שמבקש תגובות ועוד אין לו אוטומציה לא נכנס לכאן: הוא מחכה בחלונית
     // "מחכים לאוטומציה" שמעל (automation.js), ועובר לכאן רק אחרי שמשייכים לו אחת
     var X0 = window.GanttExt;
+    // וסרטון שמחכה לאישור התיאור מחכה בחלונית משלו (captions.js)
+    if (X0 && X0.renderCaptionWait) X0.renderCaptionWait(document.getElementById("captionWaitTray"));
     if (X0 && X0.renderAutoWait) X0.renderAutoWait(document.getElementById("autoWaitTray"));
-    var ready = state.items.filter(function (it) { return !it.date && it.intake && !(X0 && X0.needsAutomation && X0.needsAutomation(it)); })
+    var ready = state.items.filter(function (it) { return !it.date && it.intake && !(X0 && X0.needsAutomation && X0.needsAutomation(it)) && !(X0 && X0.needsCaption && X0.needsCaption(it)); })
       .sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
     if (trayPick && !ready.some(function (it) { return it.id === trayPick; })) trayPick = null;
     readyTrayEl.innerHTML = "";
@@ -2437,13 +2440,13 @@ window.__startGantt = function (BOOT) {
       var meta = document.createElement("span");
       meta.className = "ready-meta";
       var vid = (it.mediaFiles || []).filter(function (m) { return m.kind === "video"; })[0];
-      meta.textContent = [it.topic, vid && vid.duration ? fmtDuration(vid.duration) : ""].filter(Boolean).join(" · ");
+      meta.textContent = [it.kind === "silent" ? "בלי דיבור" : "", it.topic, vid && vid.duration ? fmtDuration(vid.duration) : ""].filter(Boolean).join(" · ");
       body.appendChild(title);
       body.appendChild(meta);
       var coverTag = document.createElement("span");
       coverTag.className = "ready-cover-tag" + (it.cover && it.cover.source === "mine" ? " is-mine" : "");
       coverTag.textContent = !it.cover ? "קאבר: עוד לא נבחר" : it.cover.source === "mine" ? "קאבר שלך" : "קאבר אוטומטי";
-      body.appendChild(coverTag);
+      if (it.cover || it.kind !== "silent") body.appendChild(coverTag);
       card.appendChild(thumb);
       card.appendChild(body);
       card.title = it.title + " — גררו ליום בלוח";
@@ -3249,6 +3252,7 @@ window.__startGantt = function (BOOT) {
 <script src="/content-app/ext.js"></script>
 <script src="/content-app/publish.js"></script>
 <script src="/content-app/automation.js"></script>
+<script src="/content-app/captions.js"></script>
 <script src="/content-app/admin.js"></script>
 <script src="/content-app/report.js"></script>
 <script src="/content-app/reposts.js"></script>

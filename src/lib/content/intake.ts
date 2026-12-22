@@ -163,6 +163,9 @@ export async function createIntakeItem(b: Record<string, any>) {
     const item: Record<string, any> = {
       id, date: null, time: /^\d{2}:\d{2}$/.test(String(b.time)) ? b.time : "18:00",
       title, caption: str(b.caption, 2200), format: "reel", ...(topic ? { topic } : {}),
+      // סרטון מוכן שנזרק לבד: בלי דיבור או מדבר, והתיאור שלו מחכה לאישור של גיא
+      ...(b.kind === "silent" || b.kind === "talking" ? { kind: b.kind } : {}),
+      ...(b.captionApproval === "pending" ? { captionApproval: "pending" } : {}),
       note: str(b.note, 4000),
       platforms,
       platformOptions: {

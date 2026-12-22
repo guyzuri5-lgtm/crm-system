@@ -296,7 +296,7 @@
           var it = X.G.findItem(a.itemId);
           if (it.date) { X.G.openDayModal(it.date, it.id); return; }
           // בלי יום: הסרטון באחת השורות שמעל הלוח (מחכים לאוטומציה / מוכנים לתזמון)
-          var tray = document.getElementById(X.needsAutomation && X.needsAutomation(it) ? "autoWaitTray" : "readyTray");
+          var tray = document.getElementById(X.needsCaption && X.needsCaption(it) ? "captionWaitTray" : X.needsAutomation && X.needsAutomation(it) ? "autoWaitTray" : "readyTray");
           if (tray) tray.scrollIntoView({ behavior: "smooth", block: "center" });
         });
       }

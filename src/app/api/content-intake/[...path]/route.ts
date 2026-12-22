@@ -4,7 +4,7 @@ import { ZernioError } from "@/lib/content/zernio";
 import { checkIntakeToken, createIntakeItem, intakeContext, intakeStatus, intakeUploaded, replaceMedia } from "@/lib/content/intake";
 import { coverUploaded, presignCover } from "@/lib/content/covers";
 import { saveBrollCost } from "@/lib/content/broll-costs";
-import { confirmVideo, DriveNotConfiguredError, listPieces, matchVideo, runPieces } from "@/lib/content/pieces";
+import { confirmVideo, createPieceForFile, DriveNotConfiguredError, listPieces, matchVideo, runPieces } from "@/lib/content/pieces";
 
 /**
  * הכניסה של הסקיל video-to-gantt (מהמחשב של גיא) אל גאנט התוכן.
@@ -42,6 +42,8 @@ async function handle(req: NextRequest, ctx: Ctx) {
     if (m === "GET" && path === "pieces") return json(await listPieces());
     if (m === "POST" && path === "pieces/match") return json(await matchVideo(await body(req)));
     if (m === "POST" && path === "pieces/confirm") return json(await confirmVideo(await body(req)));
+    // סרטון מוכן בלי מסמך בדרייב: המספר הבא באותה ספירה
+    if (m === "POST" && path === "pieces/file") return json(await createPieceForFile(await body(req)));
     if (m === "POST" && path === "pieces/sync") return json(await runPieces());
     // עלות הבירולים של סרטון שנערך באפטר (src/lib/content/broll-costs.ts)
     if (m === "POST" && path === "broll-costs") return json(await saveBrollCost(await body(req)));

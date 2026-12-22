@@ -208,3 +208,95 @@ test("guard: never lets a post that wants an automation go up without one", () =
   assert.equal(g({ publishAt: T - 1 }), null);                                  // already published
   assert.match(g({ sentAt: 0 }), /אין לו אוטומציה/);                            // scheduled before the guard existed
 });
+
+// ── סרטונים בלי דיבור לסירוגין עם סרטונים שגיא מדבר בהם (22.12.2026) ──
+
+const some = (kind, n, prefix = kind[0], created = 0) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, kind, createdAt: created + i }));
+const ONE = { days: 30, times: ["18:00"], maxPerDay: 1 };
+const letters = (rows, from, to) => Array.from({ length: to - from + 1 }, (_, i) => {
+  const r = rows.find((x) => x.date === day(from + i));
+  return r ? (r.kind === "silent" ? "S" : "T") : ".";
+}).join("");
+/** מריץ את התוכנית ומחזיר את הלוח אחריה */
+const apply = (fixed, movable, pool, now = NOW, rules = ONE) => {
+  const { place, move } = A.planLayout(fixed, movable, pool, now, rules);
+  const all = [...movable, ...pool];
+  const to = new Map([...place, ...move].map((a) => [a.id, a]));
+  return { place, move, board: all.filter((x) => x.date || to.has(x.id)).map((x) => ({ ...x, ...(to.has(x.id) ? { date: to.get(x.id).date, time: to.get(x.id).time } : {}) })) };
+};
+const noPairs = (rows) => {
+  const d = rows.filter((r) => r.kind === "silent").map((r) => r.date).sort();
+  for (let i = 1; i < d.length; i++) assert.ok(A.dayDiff(d[i], d[i - 1]) > 1, `silent on ${d[i - 1]} and ${d[i]}`);
+};
+
+test("silent videos alone leave an empty day between them", () => {
+  assert.equal(letters(apply([], [], some("silent", 5)).board, 0, 9), "S.S.S.S.S.");
+});
+
+test("talking videos that arrive later fill the gaps", () => {
+  const first = apply([], [], some("silent", 5)).board;
+  // יומיים אחרי: הראשון עלה, השאר שובצו
+  const now = { date: day(2), time: "09:00" };
+  const past = first.filter((r) => r.date <= day(2)), rest = first.filter((r) => r.date > day(2));
+  const out = apply(past, rest, some("talking", 5, "t", 100), now);
+  noPairs([...past, ...out.board]);
+  assert.equal(letters([...past, ...out.board], 0, 10), "S.STSTSTTST");
+});
+
+test("silent videos that arrive after talking ones are mixed in", () => {
+  const first = apply([], [], some("talking", 5)).board;
+  const locked = first.filter((r) => r.date === day(0)), rest = first.filter((r) => r.date > day(0));
+  const out = apply(locked, rest, some("silent", 5, "s", 100));
+  noPairs(out.board);
+  assert.equal(letters([...locked, ...out.board], 0, 9), "TSTSTSTSTS");
+});
+
+test("a few silent ones spread evenly between many talking ones", () => {
+  const out = apply([], [], [...some("silent", 3), ...some("talking", 9)]);
+  assert.equal(letters(out.board, 0, 11), "TSTTTSTTTSTT");
+});
+
+test("running again changes nothing, also on the following days", () => {
+  let board = apply([], [], [...some("silent", 4), ...some("talking", 7)]).board;
+  for (let d = 0; d < 11; d++) {
+    const now = { date: day(d), time: "19:00" };
+    const lock = (r) => A.hoursUntil(r.date, r.time, now) < A.LOCK_HOURS;
+    const again = A.planLayout(board.filter(lock), board.filter((r) => !lock(r)), [], now, ONE);
+    assert.deepEqual(again, { place: [], move: [] }, `day ${d}`);
+  }
+});
+
+test("a silent video already published yesterday keeps today free of another", () => {
+  const out = apply([{ id: "p", date: day(-1), time: "18:00", kind: "silent" }], [], some("silent", 1));
+  assert.equal(out.board[0].date, day(1));
+});
+
+test("random mixes: never two silent days in a row, nobody lost, no double slot, stable", () => {
+  let seed = 7;
+  const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let t = 0; t < 400; t++) {
+    const rules = { days: 20 + rnd(20), times: ["17:00", "08:00"], maxPerDay: 1 + rnd(2) };
+    const fixed = Array.from({ length: rnd(5) }, (_, i) => ({ id: `f${i}`, date: day(1 + i * 4), time: "17:00", kind: rnd(3) ? null : "silent" }));
+    let board = [];
+    for (let wave = 0; wave < 3; wave++) {
+      const pool = [...some("silent", rnd(6), `s${wave}-`, wave * 100), ...some("talking", rnd(6), `t${wave}-`, wave * 100 + 50)];
+      const now = { date: NOW.date, time: "09:00" };
+      const near = (r) => A.hoursUntil(r.date, r.time, now) < A.LOCK_HOURS;
+      const locked = board.filter(near), mov = board.filter((r) => !near(r));
+      const out = apply([...fixed, ...locked], mov, pool, now, rules);
+      board = [...locked, ...out.board];
+      const every = [...fixed, ...board];
+      noPairs(every);
+      assert.equal(out.board.length, mov.length + pool.length);
+      assert.equal(new Set(every.map((r) => `${r.date} ${r.time}`)).size, every.length);
+      const again = A.planLayout([...fixed, ...board.filter(near)], board.filter((r) => !near(r)), [], now, rules);
+      assert.deepEqual(again, { place: [], move: [] });
+    }
+  }
+});
+
+test("an unapproved description holds the video", () => {
+  assert.equal(A.needsCaption({ intake: {}, captionApproval: "pending" }), true);
+  assert.equal(A.needsCaption({ intake: {}, captionApproval: "approved" }), false);
+  assert.equal(A.needsCaption({ intake: {} }), false);
+});

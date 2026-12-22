@@ -15,6 +15,10 @@
  *     48 שעות לפני — התראה. 24 שעות לפני ועדיין אין — הוא חוזר לשורה ומשתבץ
  *     מחדש ליום רחוק יותר, ופוסט מוכן בלי אוטומציה נכנס במקומו.
  *  6. פוסטים עם אוטומציה מתפזרים זה מזה, כמו נושאים זהים.
+ *  7. סרטון בלי דיבור (kind: "silent") וסרטון שגיא מדבר בו עולים לסירוגין (22.12.2026):
+ *     אף פעם לא שני ימים רצופים בלי דיבור, גם אם זה משאיר יום ריק. כשיש פחות
+ *     סרטונים בלי דיבור, הם מתפזרים באופן שווה בין האחרים (layoutKinds).
+ *  8. סרטון שמחכה לאישור התיאור לא משתבץ ולא מתוזמן (needsCaption).
  *
  * המשבצות מתמלאות לפי הסדר, ולכל משבצת נבחר הסרטון שהנושא שלו הכי רחוק מפוסט
  * באותו נושא. תיקו → הסרטון שמחכה הכי הרבה זמן. פוסט שכבר יושב במשבצת שנשארת
@@ -53,6 +57,7 @@ export interface Placed {
   topic?: string | null;
   /** פוסט עם אוטומציה (או שמבקש אחת) — אלה מתפזרים זה מזה */
   auto?: boolean;
+  kind?: string | null;
 }
 export interface PoolItem {
   id: string;
@@ -61,6 +66,8 @@ export interface PoolItem {
   auto?: boolean;
   /** מבקש אוטומציה ועוד לא נבחרה: נכנס רק למשבצת שרחוקה AUTO_ALERT_HOURS לפחות */
   needsAuto?: boolean;
+  /** "silent" = בלי דיבור. כל דבר אחר = גיא מדבר */
+  kind?: string | null;
 }
 /** פוסט שהמערכת שיבצה ומותר לה להזיז */
 export interface Movable extends PoolItem {
@@ -211,6 +218,7 @@ const fits = (it: Cand, s: { date: string; time: string }, now: { date: string; 
 export function planLayout(fixed: Placed[], movable: Movable[], pool: PoolItem[], now: { date: string; time: string }, rules: Rules = DEFAULT_RULES): { place: Assignment[]; move: Move[] } {
   const n = movable.length + pool.length;
   if (!n) return { place: [], move: [] };
+  if (movable.some(isSilent) || pool.some(isSilent)) return layoutKinds(fixed, movable, pool, now, rules);
   const seq = slotOrder(fixed, now, rules, n * 3 + rules.days);
   const key = (date: string, time?: string | null) => `${date} ${time || DEFAULT_TIME}`;
   // המשבצות שהתוכנית צריכה: n הראשונות. פוסט שכבר יושב באחת מהן — נשאר
@@ -259,6 +267,111 @@ export function planLayout(fixed: Placed[], movable: Movable[], pool: PoolItem[]
   return { place, move };
 }
 
+const isSilent = (it: { kind?: string | null }) => it.kind === "silent";
+
+/**
+ * planLayout כשיש סרטונים בלי דיבור. קודם נקבע לכל משבצת הסוג שלה, ורק אחר כך
+ * איזה סרטון מהסוג הזה נכנס אליה (לפי המרחק בין נושאים, כמו תמיד). פוסט שכבר
+ * יושב במשבצת מהסוג שלו לא זז. כשאין סרטון חדש והלוח תקין — כלום לא זז, כדי
+ * שהיחס המשתנה בין הסוגים לא יזיז פוסטים ב-Zernio כל יום.
+ */
+function layoutKinds(fixed: Placed[], movable: Movable[], pool: PoolItem[], now: { date: string; time: string }, rules: Rules): { place: Assignment[]; move: Move[] } {
+  const n = movable.length + pool.length;
+  const key = (date: string, time?: string | null) => `${date} ${time || DEFAULT_TIME}`;
+  const seq = slotOrder(fixed, now, rules, n * 4 + rules.days);
+  const silentDays = fixed.filter(isSilent).map((p) => p.date);
+  const roomForSilent = (day: string) => silentDays.every((d) => Math.abs(dayDiff(day, d)) > 1);
+
+  // 1. הסוג של כל משבצת
+  let silent = [...movable, ...pool].filter(isSilent).length;
+  let talking = n - silent;
+  const share = silent / n;
+  // למשבצת של 24 השעות הקרובות נכנס רק סרטון חדש, לא כזה שזז מיום אחר
+  let newSilent = pool.filter(isSilent).length;
+  let newTalking = pool.length - newSilent;
+  const kinds = new Map<string, boolean>();   // משבצת → בלי דיבור?
+  const slots: Assignment[] = [];
+  let usedSilent = 0;
+  for (const s of seq) {
+    if (!silent && !talking) break;
+    const near = hoursUntil(s.date, s.time, now) < LOCK_HOURS;
+    const canSilent = silent > 0 && (!near || newSilent > 0) && roomForSilent(s.date);
+    const canTalk = talking > 0 && (!near || newTalking > 0);
+    if (!canSilent && !canTalk) continue;   // יום ריק בין שני סרטונים בלי דיבור
+    const due = Math.floor((slots.length + 1) * share + 0.5) > usedSilent;
+    const pick = canSilent && (due || !canTalk);
+    if (pick) { silent--; usedSilent++; silentDays.push(s.date); if (near) newSilent--; }
+    else { talking--; if (near) newTalking--; }
+    kinds.set(key(s.date, s.time), pick);
+    slots.push(s);
+  }
+
+  // 2. אין סרטון חדש, הלוח בלי ימים צמודים, ואין משבצת ריקה שפוסט מאוחר יותר יכול לתפוס — לא נוגעים
+  if (!pool.length && settled(fixed, movable, seq, now)) return { place: [], move: [] };
+
+  // 3. מי נשאר, ומי נכנס לאיזו משבצת
+  const taken = new Set<string>();
+  const context = fixed.slice();
+  const left: Cand[] = [];
+  for (const m of movable) {
+    const k = key(m.date, m.time);
+    if (kinds.get(k) === isSilent(m) && !taken.has(k)) { taken.add(k); context.push({ ...m }); }
+    else left.push({ ...m, from: { date: m.date, time: m.time || DEFAULT_TIME } });
+  }
+  left.push(...pool);
+  left.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const cands = left.slice();
+  const all = context.slice();
+  const out: Assignment[] = [];
+  const isNear = (s: Assignment) => hoursUntil(s.date, s.time, now) < LOCK_HOURS;
+  // הקרובות קודם: רק סרטון חדש מתאים להן, ושלא ייתפס קודם על ידי משבצת רחוקה
+  for (const s of [...slots.filter(isNear), ...slots.filter((x) => !isNear(x))]) {
+    const k = key(s.date, s.time);
+    if (taken.has(k)) continue;
+    let pick = -1;
+    let best = -1;
+    left.forEach((it, i) => {
+      if (isSilent(it) !== kinds.get(k) || !fits(it, s, now)) return;
+      const d = distance(it, s.date, all);
+      if (d > best) { best = d; pick = i; }
+    });
+    if (pick < 0) continue;
+    const [it] = left.splice(pick, 1);
+    out.push({ id: it.id, date: s.date, time: s.time });
+    all.push({ id: it.id, date: s.date, time: s.time, topic: it.topic, auto: it.auto, kind: it.kind });
+  }
+  const byId = new Map(cands.map((c) => [c.id, c]));
+  const place: Assignment[] = [];
+  const move: Move[] = [];
+  for (const a of spread(out, context, cands, now)) {
+    const from = byId.get(a.id)?.from;
+    if (!from) place.push(a);
+    else if (from.date !== a.date || from.time !== a.time) move.push({ ...a, from });
+  }
+  return { place, move };
+}
+
+/** הלוח כבר תקין וצפוף: כל פוסט במשבצת של התוכנית, ושום פוסט לא יכול לעבור למשבצת ריקה לפניו */
+function settled(fixed: Placed[], movable: Movable[], seq: Assignment[], now: { date: string; time: string }): boolean {
+  const index = new Map(seq.map((s, i) => [`${s.date} ${s.time}`, i]));
+  const seat = new Map<number, Movable>();
+  for (const m of movable) {
+    const i = index.get(`${m.date} ${m.time || DEFAULT_TIME}`);
+    if (i === undefined || seat.has(i)) return false;
+    seat.set(i, m);
+  }
+  const silents = [...fixed, ...movable].filter(isSilent);
+  const roomFor = (m: Movable, day: string) => !isSilent(m) || silents.every((o) => o.id === m.id || Math.abs(dayDiff(day, o.date)) > 1);
+  if (movable.some((m) => !roomFor(m, m.date))) return false;
+  return seq.every((s, i) => seat.has(i) || hoursUntil(s.date, s.time, now) < LOCK_HOURS ||
+    [...seat].every(([j, m]) => j < i || !roomFor(m, s.date)));
+}
+
+/** סרטון מוכן שהתיאור שלו נכתב אוטומטית, וגיא עוד לא אישר אותו (22.12.2026) */
+export function needsCaption(item: { intake?: unknown; captionApproval?: unknown } | null | undefined): boolean {
+  return Boolean(item?.intake && item.captionApproval === "pending");
+}
+
 /**
  * הבחירה לפי הסדר דוחה את הסרטונים ה"בעייתיים" לסוף, ושם הם נדחסים יחד (שתי
  * הילות ביומיים האחרונים). לכן אחריה מחליפים משבצות בין השיבוצים החדשים, כל
@@ -296,6 +409,7 @@ function spread(out: Assignment[], placed: Placed[], pool: Cand[], now: { date: 
     improved = false;
     for (let i = 0; i < cur.length; i++) {
       for (let j = i + 1; j < cur.length; j++) {
+        if (isSilent(byId.get(cur[i].id)!) !== isSilent(byId.get(cur[j].id)!)) continue;
         if (topic(cur[i].id) === topic(cur[j].id) && auto(cur[i].id) === auto(cur[j].id)) continue;
         // פוסט שמחכה לאוטומציה, או פוסט מוזז, לא עובר למשבצת קרובה מדי
         if (!fits(byId.get(cur[i].id)!, cur[j], now) || !fits(byId.get(cur[j].id)!, cur[i], now)) continue;

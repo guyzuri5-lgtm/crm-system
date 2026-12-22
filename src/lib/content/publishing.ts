@@ -11,7 +11,7 @@ import {
   buildBody, isBlocked, mediaKind, PLATFORM_NAMES, POST_STATUS_HE, readPost, selected, validateLocal, opts, fmt,
   whenLocal, TIKTOK_PRIVACY, YT_VISIBILITY, FORMAT_NAMES, hasAutomation, zonedToUtc, type Item, type MediaRow,
 } from "./pure/platforms";
-import { wantsAutomation } from "./pure/autoplan";
+import { needsCaption, wantsAutomation } from "./pure/autoplan";
 
 /**
  * תזמון לאינסטגרם, פייסבוק, טיקטוק ויוטיוב דרך Zernio.
@@ -278,6 +278,9 @@ export async function planSchedule(itemId: string, mode: "create" | "update") {
   // מבטל גם אם האוטומציה שנבחרה לא מתחברת אחרי התזמון.
   if (mode === "create" && wantsAutomation(item) && !hasAutomation(item))
     val._item.errors.push("בפוסט יש קריאה להגיב במילה, ולא נבחרה לו אוטומציה. בחר אחת בשדה \"אוטומציה לתגובות\" ושמור — בלעדיה הפוסט לא יתוזמן.");
+  // תיאור שנכתב אוטומטית לא עולה בלי אישור (גיא, 22.12.2026)
+  if (mode === "create" && needsCaption(item as any))
+    val._item.errors.push("התיאור של הסרטון עוד לא אושר. אשר אותו בחלונית \"מחכים לאישור תיאור\" שמעל הגאנט.");
   if (isBlocked(val, item)) return { status: 200, json: { validation: val, blocked: true } };
 
   // קאבר: בתזמון חדש — מה שהסנכרון מהתיקייה העלה אחרון (הבחירה נעשית ברגע האישור,
