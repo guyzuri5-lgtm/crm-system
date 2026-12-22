@@ -3,17 +3,19 @@ import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendPushToTeam } from "@/lib/push";
 import { graphToken, igUserId, GraphError } from "@/lib/content/ig/graph";
+import { apiKey, BASE, redact, zget } from "@/lib/content/zernio";
 import { describe, notificationFor, replyWindowLeft, type IgEvent } from "./pure/parse";
+import { commentNotification, type IgComment } from "./pure/zernio";
 
 /**
- * הודעות אינסטגרם (DM): שמירה, התראה ותשובה.
+ * הודעות ותגובות מאינסטגרם: שמירה, התראה ותשובה.
  *
- * אותו חיבור שמושך את צפיות הרילז (INSTAGRAM_GRAPH_TOKEN, טוקן System User
- * באפליקציה whtsp-leads). להודעות הטוקן צריך גם את instagram_manage_messages.
+ * הדרך הראשית היא Zernio (/api/webhooks/zernio): משם מגיעות ההודעות והתגובות,
+ * ודרכו נשלחת תשובה. השם והתמונה מגיעים איתן.
  *
- * שליפת פרופיל ושליחת תשובה עוברות דרך הטוקן של *הדף* שחשבון האינסטגרם מחובר
- * אליו (Messenger Platform for Instagram). הוא נגזר מטוקן ה-System User ונשמר
- * בזיכרון לחצי שעה.
+ * /api/webhooks/instagram (ישירות ממטא) נשאר כדרך חלופית, ורק הוא צריך את
+ * שליפת הפרופיל שלמטה: טוקן של *הדף* שחשבון האינסטגרם מחובר אליו, שנגזר
+ * מ-INSTAGRAM_GRAPH_TOKEN ודורש instagram_manage_messages.
  */
 
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -98,7 +100,8 @@ export async function ingestEvent(e: IgEvent): Promise<"saved" | "duplicate" | "
 
   // הפרופיל נשלף פעם אחת, ושוב אחרי שבוע (שם או תמונה יכולים להשתנות).
   const stale = !existing?.profile_fetched_at || Date.now() - Date.parse(existing.profile_fetched_at) > 7 * 864e5;
-  const profile = stale ? await fetchProfile(e.igsid) : null;
+  const given = e.profile && (e.profile.name || e.profile.username) ? e.profile : null;
+  const profile = given ?? (stale ? await fetchProfile(e.igsid) : null);
 
   const preview = (e.direction === "out" ? "אתה: " : "") + describe(e);
   const newer = !existing?.last_message_at || e.sentAt >= existing.last_message_at;
@@ -116,7 +119,7 @@ export async function ingestEvent(e: IgEvent): Promise<"saved" | "duplicate" | "
     ...(newer ? { last_message_at: e.sentAt, last_preview: preview.slice(0, 200) } : {}),
     ...(e.direction === "in" ? { last_inbound_at: e.sentAt } : {}),
     // תשובה (מכאן או מהאפליקציה) אומרת שגיא ראה את השיחה.
-    unread_count: e.direction === "in" ? (existing?.unread_count ?? 0) + 1 : 0,
+    unread_count: e.direction === "in" ? (existing?.unread_count ?? 0) + 1 : e.automated ? (existing?.unread_count ?? 0) : 0,
   };
   const { error: upErr } = await db.from("ig_threads").upsert(thread, { onConflict: "igsid" });
   if (upErr) throw new Error(`שמירת השיחה נכשלה: ${upErr.message}`);
@@ -145,6 +148,42 @@ export async function ingestEvent(e: IgEvent): Promise<"saved" | "duplicate" | "
   return "saved";
 }
 
+/** שומר תגובה על פוסט ושולח התראה. המפתח הראשי מונע התראה כפולה. */
+export async function ingestComment(c: IgComment): Promise<"saved" | "duplicate"> {
+  const { error } = await supabaseAdmin().from("ig_comments").insert({
+    id: c.id,
+    text: c.text,
+    is_reply: c.isReply,
+    author_id: c.authorId,
+    username: c.username,
+    name: c.name,
+    profile_pic: c.picture,
+    post_id: c.postId,
+    post_text: c.postText,
+    permalink: c.permalink,
+    commented_at: c.at,
+  });
+  if (error) {
+    if (error.code === "23505") return "duplicate";
+    throw new Error(`שמירת התגובה נכשלה: ${error.message}`);
+  }
+  await sendPushToTeam({ ...commentNotification(c), url: "/instagram?v=comments" });
+  return "saved";
+}
+
+let igAccount: string | null = null;
+
+/** המזהה של חשבון האינסטגרם ב-Zernio. */
+async function zernioAccountId(): Promise<string> {
+  if (igAccount) return igAccount;
+  const raw = await zget<{ accounts?: { _id?: string; id?: string; platform?: string }[] }>("/accounts");
+  const hit = (raw.accounts ?? []).find((a) => a.platform === "instagram");
+  const id = hit?._id ?? hit?.id;
+  if (!id) throw new Error("חשבון האינסטגרם לא מחובר ב-Zernio");
+  igAccount = id;
+  return id;
+}
+
 /** שולח תשובה. מחזיר הודעה לגיא במקום לזרוק (ר' action-result.ts). */
 export async function sendReply(igsid: string, text: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const body = text.trim();
@@ -160,18 +199,22 @@ export async function sendReply(igsid: string, text: string): Promise<{ ok: true
 
   let mid: string | undefined;
   try {
-    const { token } = await pageAccess();
-    const res = await graph<{ message_id?: string }>("me/messages", {
+    // לא דרך write() של התוכן: המתג שלו עוצר פרסום, ותשובה אישית אינה פרסום.
+    const res = await fetch(`${BASE}/inbox/conversations/${encodeURIComponent(igsid)}/messages`, {
       method: "POST",
-      token,
-      body: { recipient: { id: igsid }, message: { text: body } },
+      headers: { Authorization: `Bearer ${apiKey()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: await zernioAccountId(), message: body }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
     });
-    mid = res.message_id;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.success === false) throw new Error(String(data?.error?.message ?? data?.error ?? res.status));
+    mid = data?.data?.messageId;
   } catch (err) {
-    return { ok: false, error: `אינסטגרם לא קיבל את ההודעה: ${(err as Error).message}` };
+    return { ok: false, error: `אינסטגרם לא קיבל את ההודעה: ${redact((err as Error).message)}` };
   }
 
-  // מטא שולחת את ההודעה הזו גם בחזרה כ-echo; ה-mid המשותף מונע כפילות.
+  // ההודעה חוזרת גם ב-webhook (message.sent); ה-mid המשותף מונע כפילות.
   if (mid) {
     const now = new Date().toISOString();
     await db.from("ig_messages").upsert(

@@ -34,6 +34,10 @@ export interface IgEvent {
   mediaUrl: string | null;
   sentAt: string;
   deleted: boolean;
+  /** נשלח מאוטומציה (מילת מפתח, דיוור) ולא מגיא. לא מסמן את השיחה כנקראה */
+  automated?: boolean;
+  /** שם ותמונה שהגיעו עם ההודעה (Zernio). בלעדיהם נשלפים ממטא */
+  profile?: { name: string | null; username: string | null; profile_pic: string | null };
   raw: unknown;
 }
 

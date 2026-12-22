@@ -12,9 +12,11 @@ export const dynamic = "force-dynamic";
 /**
  * הודעות אינסטגרם — מי שכתב לגיא או הגיב לסטורי, בלי לפתוח את אינסטגרם.
  *
- * ההודעות מגיעות מ-/api/webhooks/instagram ונשמרות ב-ig_threads / ig_messages
+ * ההודעות מגיעות מ-/api/webhooks/zernio ונשמרות ב-ig_threads / ig_messages
  * (0065). על כל הודעה נכנסת יוצאת התראה לטלפון, ולחיצה עליה פותחת כאן את
  * השיחה (?t=<igsid>).
+ *
+ * ?v=comments — תגובות על פוסטים (0066), לקריאה בלבד.
  *
  * במחשב: הרשימה והשיחה זו לצד זו. בטלפון: אחת בכל פעם — הרשימה, וכשנבחרה
  * שיחה, השיחה עם "חזרה".
@@ -30,9 +32,10 @@ function when(iso: string | null) {
   return dayKey.format(d) === dayKey.format(new Date()) ? timeFmt.format(d) : dayFmt.format(d);
 }
 
-export default async function InstagramPage({ searchParams }: { searchParams: Promise<{ t?: string }> }) {
+export default async function InstagramPage({ searchParams }: { searchParams: Promise<{ t?: string; v?: string }> }) {
   await verifyTeamMember();
-  const { t } = await searchParams;
+  const { t, v } = await searchParams;
+  if (v === "comments") return <Comments />;
   const db = supabaseAdmin();
 
   const [threadsRes, messagesRes] = await Promise.all([
@@ -60,10 +63,11 @@ export default async function InstagramPage({ searchParams }: { searchParams: Pr
     <div className="flex flex-col gap-5">
       <div className={`h-page ${t ? "max-lg:hidden" : ""}`}>
         <div>
-          <h1>הודעות אינסטגרם</h1>
+          <h1>אינסטגרם</h1>
           <p>מי שכתב לך או הגיב לסטורי. על כל הודעה חדשה מגיעה התראה לטלפון.</p>
         </div>
       </div>
+      <Tabs current="messages" className={t ? "max-lg:hidden" : ""} />
 
       {missing ? (
         <p className="card text-sm text-[var(--muted)]">
@@ -155,6 +159,82 @@ export default async function InstagramPage({ searchParams }: { searchParams: Pr
             )}
           </section>
         </div>
+      )}
+    </div>
+  );
+}
+
+function Tabs({ current, className = "" }: { current: "messages" | "comments"; className?: string }) {
+  return (
+    <nav className={`flex gap-0.5 border-b border-[var(--border)] ${className}`}>
+      <Link href="/instagram" className="tab" aria-current={current === "messages" ? "page" : undefined}>
+        הודעות
+      </Link>
+      <Link href="/instagram?v=comments" className="tab" aria-current={current === "comments" ? "page" : undefined}>
+        תגובות על פוסטים
+      </Link>
+    </nav>
+  );
+}
+
+async function Comments() {
+  const { data, error } = await supabaseAdmin()
+    .from("ig_comments")
+    .select("id, text, is_reply, username, name, profile_pic, post_text, permalink, commented_at")
+    .order("commented_at", { ascending: false })
+    .limit(100);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="h-page">
+        <div>
+          <h1>אינסטגרם</h1>
+          <p>מי שהגיב לפוסטים ולרילז שלך. על כל תגובה חדשה מגיעה התראה לטלפון.</p>
+        </div>
+      </div>
+      <Tabs current="comments" />
+      {error ? (
+        <p className="card text-sm text-[var(--muted)]">
+          {["42P01", "PGRST205"].includes(error.code)
+            ? "הטבלה עוד לא קיימת. צריך להריץ את supabase/migrations/0066_instagram_comments.sql."
+            : "טעינת התגובות נכשלה. נסה לרענן."}
+        </p>
+      ) : (
+        <ul className="card flex flex-col overflow-hidden p-0">
+          {data.length === 0 && (
+            <li className="p-6 text-center text-sm text-[var(--subtle)]">
+              עוד לא הגיעו תגובות. התגובה הבאה על פוסט שלך תופיע כאן.
+            </li>
+          )}
+          {data.map((c) => {
+            // בלי @: בשורה עברית הוא קופץ לצד הלא נכון של השם
+            const who = c.name ?? c.username ?? "משתמש אינסטגרם";
+            return (
+              <li key={c.id} className="flex gap-3 border-b border-[var(--border)] px-4 py-3 last:border-b-0">
+                <ProfilePic url={c.profile_pic} name={who} />
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-baseline gap-2 text-sm">
+                    <span className="truncate font-semibold">{who}</span>
+                    <span className="shrink-0 text-[11px] text-[var(--subtle)]">{when(c.commented_at)}</span>
+                  </p>
+                  <p className="whitespace-pre-wrap break-words text-sm">{c.text ?? "תגובה בלי טקסט"}</p>
+                  {(c.post_text || c.permalink) && (
+                    <p className="mt-1 flex gap-2 text-xs text-[var(--muted)]">
+                      <span className="truncate">
+                        {c.is_reply ? "תשובה לתגובה" : "על"}{c.post_text ? `: ${c.post_text}` : " פוסט"}
+                      </span>
+                      {c.permalink && (
+                        <a href={c.permalink} target="_blank" rel="noreferrer" className="shrink-0 underline">
+                          לפוסט
+                        </a>
+                      )}
+                    </p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

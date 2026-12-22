@@ -344,7 +344,7 @@ export type WebhookSource = (typeof WEBHOOK_SOURCES)[number];
 export const WEBHOOK_SOURCE_LABELS: Record<WebhookSource, string> = {
   meta: "לידים ממטא",
   grow: "תשלומים מגרואו",
-  instagram: "הודעות אינסטגרם",
+  instagram: "הודעות ותגובות מאינסטגרם",
 };
 
 /** לאן טופס של מטא מפנה: אירוע או קורס. */
@@ -1265,6 +1265,27 @@ export type Database = {
           sent_at: string;
         };
         Update: Partial<Database["public"]["Tables"]["ig_messages"]["Row"]>;
+        Relationships: Relationships;
+      };
+
+      // ── נוספו ב-0066_instagram_comments.sql ───────────────────────────
+      ig_comments: {
+        Row: {
+          id: string;
+          text: string | null;
+          is_reply: boolean;
+          author_id: string | null;
+          username: string | null;
+          name: string | null;
+          profile_pic: string | null;
+          post_id: string | null;
+          post_text: string | null;
+          permalink: string | null;
+          commented_at: string;
+          created_at: string;
+        };
+        Insert: Partial<Database["public"]["Tables"]["ig_comments"]["Row"]> & { id: string; commented_at: string };
+        Update: Partial<Database["public"]["Tables"]["ig_comments"]["Row"]>;
         Relationships: Relationships;
       };
 
